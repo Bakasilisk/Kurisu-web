@@ -83,6 +83,25 @@ def _human_duration(seconds: int | float | None) -> str:
     return f"{s}s"
 
 
+def _usd(amount) -> str:
+    # Copy of app.main._usd (importing app.main needs a full .env).
+    if amount is None:
+        return "—"
+    if 0 < amount < 0.01:
+        return "<$0.01"
+    return f"${amount:,.2f}"
+
+
+def _compact(n) -> str:
+    # Copy of app.main._compact.
+    n = n or 0
+    if n < 1000:
+        return str(n)
+    if n < 1_000_000:
+        return f"{n / 1000:.1f}k"
+    return f"{n / 1_000_000:.1f}M"
+
+
 class Ctx(dict):
     """dict that also answers attribute access, so templates can use `a.b.c`
     the same way they do with the bot API's parsed JSON."""
@@ -174,7 +193,76 @@ def health(degraded: bool = False) -> Ctx:
     )
 
 
+def _usage_row(feature, model, calls, failed, inp, out, cr, cw, searches, cost) -> Ctx:
+    return c(feature=feature, model=model, calls=calls, failed=failed, input=inp, output=out,
+             cache_read=cr, cache_write=cw, searches=searches, cost=cost)
+
+
+USAGE_FEATURES = [
+    _usage_row("Chat", "claude-opus-5-5", 301, 6, 1_204_000, 310_400, 640_200, 88_100, 48, 11.99),
+    _usage_row("Summary", "claude-opus-5-5", 41, 1, 520_300, 38_200, 0, 0, 0, 2.85),
+    _usage_row("Stats/Wrapped", "claude-fable-5-2", 12, 2, 90_100, 26_050, 0, 0, 0, 1.76),
+    _usage_row("Catchup", "claude-opus-5-5", 23, 0, 211_900, 19_800, 0, 0, 0, 1.24),
+    _usage_row("Explain", "claude-opus-5-5", 9, 0, 14_200, 3_100, 0, 0, 0, 0.12),
+    # A server-side fallback answered: tokens, but no price on file.
+    _usage_row("Chat", "claude-fallback-example", 2, 0, 5_400, 900, 0, 0, 0, None),
+    _usage_row("Cerberus/assess", "claude-opus-5-5", 3, 0, 1_900, 240, 0, 0, 0, 0.004),
+]
+
+
+def usage(all_servers: bool = False) -> Ctx:
+    """/llm-usage fixture (one guild), or /api/llm-usage with all_servers."""
+    rows = list(USAGE_FEATURES)
+    if all_servers:
+        rows.append(_usage_row("Reminders", "claude-haiku-5-5", 64, 1, 38_400, 5_120, 0, 0, 0, 0.006))
+    totals = c(
+        cost=round(sum(r.cost or 0 for r in rows), 2), unpriced=True,
+        **{k: sum(r[k] for r in rows) for k in
+           ("calls", "failed", "input", "output", "cache_read", "cache_write", "searches")},
+    )
+    out = c(period="month", since="2026-09-14", days=[], features=rows, totals=totals)
+    if all_servers:
+        out["scopes"] = [
+            c(scope="123", guild=c(id="123", name="Steins;Gate Lab Members", icon=None), cost=17.96, calls=391, failed=9),
+            c(scope="456", guild=c(id="456", name="Future Gadget Laboratory", icon=None), cost=3.10, calls=77, failed=0),
+            c(scope="global", guild=None, cost=0.006, calls=64, failed=1),
+            c(scope="789", guild=None, cost=0.42, calls=11, failed=0),
+        ]
+    return out
+
+
+def memory(empty: bool = False) -> tuple[Ctx, list]:
+    """/memory fixture plus the page's grouping (mirrors app.main._note_groups)."""
+    if empty:
+        return c(enabled=False, note_limit=200, notes=[]), []
+
+    def note(nid, text, about, by, source, day):
+        return c(id=nid, text=text, about=about, by=by, source=source, ts=f"2026-10-{day:02d}T18:02:11+00:00")
+    okabe, mayuri, daru = user(1, NAMES[0]), user(3, NAMES[2]), user(4, NAMES[3])
+    gone = c(id="900000000000000042", name="Unknown", avatar=None)
+    notes = [
+        note(21, "Mondays are banana day; the microwave is off limits until someone has checked it.", None, okabe, "mod", 9),
+        note(17, "The lab meets in #lab-notes before every experiment.", None, mayuri, "auto", 6),
+        note(20, "Calls himself Hououin Kyouma and wants to be addressed that way. " + "Insists on it at length. " * 5, okabe, okabe, "auto", 8),
+        note(12, "Only drinks Dr Pepper, the intellectual's beverage.", okabe, okabe, "auto", 2),
+        note(19, "Sews cosplay outfits and says tutturu as a greeting.", mayuri, mayuri, "auto", 7),
+        note(15, "Prefers to be called a super hacker, not a hacker.", daru, okabe, "mod", 4),
+        note(8, "Was building a model rocket in spring.", gone, gone, "auto", 1),
+    ]
+    groups, seen = [], {}
+    for n in notes:
+        key = n.about.id if n.about else None
+        if key not in seen:
+            seen[key] = c(about=n.about, notes=[])
+            groups.append(seen[key])
+        seen[key].notes.append(n)
+    groups.sort(key=lambda g: (g.about is not None, (g.about.name if g.about else "").casefold()))
+    return c(enabled=True, note_limit=200, notes=notes), groups
+
+
 def pages() -> dict[str, dict]:
+    mem, mem_groups = memory()
+    mem_empty, _ = memory(empty=True)
     leveling = [
         c(user=user(i, name), level=60 - i * 4, xp=1_204_553 // (i + 1))
         for i, name in enumerate(NAMES)
@@ -236,7 +324,7 @@ def pages() -> dict[str, dict]:
             series=[], top=[], weekdays=[1_620, 1_910, 1_780, 1_540, 1_690, 2_010, 1_930],
         )),
         # Bot-wide page: no guild, so no tab bar.
-        "health.html": shell(guild=None, switcher=None, nav_active="bot", health=health()),
+        "health.html": shell(guild=None, switcher=None, nav_active="bot", health=health(), usage=usage(all_servers=True)),
         "health_degraded.html": ("health.html", shell(
             guild=None, switcher=None, nav_active="bot", health=health(degraded=True),
         )),
@@ -282,6 +370,14 @@ def pages() -> dict[str, dict]:
         # Running variant of the same page — Start button disabled, no
         # Download link, and export.js's poller has something to talk to
         # (see FETCH_STUB's "export" route below).
+        "memory.html": shell(nav_active="memory", state="ok", memory=mem, groups=mem_groups,
+                             people=[user(i + 1, n) for i, n in enumerate(sorted(NAMES))]),
+        # Memory switched off and nothing stored: no filter, no danger zone.
+        "memory_empty.html": ("memory.html", shell(nav_active="memory", state="ok", memory=mem_empty,
+                                                   groups=[], people=[])),
+        "usage.html": shell(nav_active="usage", state="ok", period="month", usage=usage()),
+        # What the page shows while the bot is older than this app.
+        "usage_outdated.html": ("usage.html", shell(nav_active="usage", state="outdated", period="month", usage=None)),
         "moderation_export_running.html": ("moderation.html", shell(
             nav_active="moderation",
             warnings=[],
@@ -345,7 +441,18 @@ FETCH_STUB = r"""
     messages: k * Math.round(26 + 12 * Math.sin(i / 6) + (i * 13) % 5),
     voice_seconds: k * Math.round(Math.max(0, 1800 + 1500 * Math.sin(i / 5 + 1)))
   }));
+  // AI usage: one bar per day with data, a few days left out on purpose.
+  const usageDays = (period) => {
+    const n = {week: 7, month: 30, year: 365}[period] || 30;
+    const days = [];
+    for (let i = n - 1; i >= 0; i--) {
+      if (i % 9 === 4) continue;
+      days.push({day: iso(today - i * DAY), cost: Math.round((0.35 + 0.3 * Math.sin(i / 3) + (i * 7 % 5) * 0.08) * 100) / 100});
+    }
+    return {period, days};
+  };
   const routes = {
+    usage: usageDays,
     top: {entries: seq(10, i => ({user: {id: String(i + 1), name: names[i]}, count: 4000 - i * 320}))},
     channels: {entries: seq(8, i => ({channel: {id: String(9000 + i), name: channels[i]}, count: 9000 - i * 900}))},
     voice: {entries: seq(10, i => ({user: {name: names[i]}, seconds: (60 - i * 5) * 3600}))},
@@ -382,7 +489,19 @@ FETCH_STUB = r"""
       filename: null, error: null, weeks: 12
     }
   };
-  window.fetch = (url) => {
+  const jsonHeaders = {get: () => "application/json"};
+  window.fetch = (url, init) => {
+    // memory.js's changes: nothing is stored here, the stub just answers the
+    // way the bot would so the page's own reactions can be looked at.
+    const method = (init && init.method) || "GET";
+    if (method !== "GET") {
+      const sent = init.body ? JSON.parse(init.body) : {};
+      const body = method === "DELETE" ? {deleted: 1}
+        : method === "PUT" ? {enabled: sent.enabled}
+        : {id: 99, text: sent.text, by: {id: "1", name: names[0]}, source: "mod", ts: new Date().toISOString()};
+      return Promise.resolve({ok: true, status: method === "POST" ? 201 : 200, redirected: false,
+                              headers: jsonHeaders, json: () => Promise.resolve(body)});
+    }
     // "/guild/123/data/channel/9001?period=month" -> "channel/{id}", "month"
     const [path, query] = String(url).split("/data/")[1].split("?");
     const key = path.replace(/\/\d+(?=\/|$)/g, "/{id}");
@@ -413,7 +532,8 @@ def render(env: Environment) -> list[str]:
         # three, member.html/me.html their activity-over-time chart;
         # moderation.html (both variants) needs the "export" route for
         # export.js's polling.
-        if template_name in ("dashboard.html", "moderation.html", "channel.html", "member.html", "me.html"):
+        if template_name in ("dashboard.html", "moderation.html", "channel.html", "member.html", "me.html",
+                             "usage.html", "memory.html"):
             html = html.replace("</head>", stub + "</head>")
 
         base = out_name[:-5]  # strip .html
@@ -470,10 +590,11 @@ def screenshot(chrome: str) -> None:
     # the export card (done / running) get looked at, not just the default.
     # health_degraded likewise: one failed cog, no start time, no heartbeat.
     for page in ["dashboard", "channel", "leaderboards", "me", "member", "moderation",
-                 "moderation_export_running", "health", "health_degraded", "picker", "login"]:
+                 "moderation_export_running", "memory", "memory_empty", "usage", "usage_outdated",
+                 "health", "health_degraded", "picker", "login"]:
         for theme in THEMES:
             for label, width, height in VIEWPORTS:
-                if label == "mobile" and page not in ("dashboard", "channel", "me", "health"):
+                if label == "mobile" and page not in ("dashboard", "channel", "me", "health", "memory", "usage"):
                     continue
                 out = os.path.join(SHOTS, f"{page}-{theme}-{label}.png")
                 subprocess.run([
@@ -505,6 +626,8 @@ def main() -> int:
     env = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=True)
     env.filters["human_bytes"] = _human_bytes
     env.filters["human_duration"] = _human_duration
+    env.filters["usd"] = _usd
+    env.filters["compact"] = _compact
     written = render(env)
     write_index(written)
     print(f"rendered {len(written)} files to {os.path.relpath(OUT, REPO)}/")

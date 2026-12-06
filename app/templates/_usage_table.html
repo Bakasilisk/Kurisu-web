@@ -1,0 +1,27 @@
+{# Per-feature usage rows, shared by usage.html and health.html. `rows` are
+   the bot's `features` entries: one per feature and serving model. #}
+{% macro usage_table(rows) %}
+{% set names = {"Stats/Wrapped": "Wrapped", "Cerberus/assess": "Cerberus", "Reminders": "Reminders (natural language)"} %}
+<div class="table-scroll">
+  <table class="stat-table">
+    <tr>
+      <th>Feature</th><th>Model</th><th>Calls</th><th>Failed</th><th>Input</th><th>Output</th>
+      <th>Cache read</th><th>Cache write</th><th>Searches</th><th>Est. cost</th>
+    </tr>
+    {% for r in rows %}
+    <tr>
+      <td>{{ names.get(r.feature, r.feature) }}</td>
+      <td>{{ r.model }}</td>
+      <td>{{ "{:,}".format(r.calls) }}</td>
+      <td>{{ "{:,}".format(r.failed) }}</td>
+      <td>{{ r.input | compact }}</td>
+      <td>{{ r.output | compact }}</td>
+      <td>{{ r.cache_read | compact }}</td>
+      <td>{{ r.cache_write | compact }}</td>
+      <td>{{ "{:,}".format(r.searches) }}</td>
+      <td>{% if r.cost is none %}<span class="empty">no price</span>{% else %}{{ r.cost | usd }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endmacro %}

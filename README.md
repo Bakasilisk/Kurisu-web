@@ -2,11 +2,12 @@
 
 A stats dashboard frontend for the Kurisu Discord bot. FastAPI +
 server-rendered Jinja2 templates + Chart.js (vendored locally, no CDN). Talks to the bot's
-`cogs/webapi.py` read-only HTTP API over localhost + an `X-API-Key` header — it never touches
+`cogs/webapi.py` HTTP API (read-only apart from the message export and the note management) over localhost + an `X-API-Key` header — it never touches
 `stats.db` directly and never holds a Discord bot token.
 
 Access control: Discord OAuth2 login (`identify guilds` scopes), with four tiers over the bot API's
-`harmless`/`spicy`/`self`/`owner` classification (see `../Kurisu/API.md`):
+`harmless`/`spicy`/`self`/`owner` classification, plus the bot's own `manager` tier, which it
+enforces itself (see `../Kurisu/API.md`):
 
 - **Admin dashboard** (`/guild/{id}…`) — the full stats/mod views. The bot owner sees every server
   the bot is in; anyone else sees only servers where they're the owner, an Administrator, or have
@@ -26,8 +27,18 @@ Access control: Discord OAuth2 login (`identify guilds` scopes), with four tiers
   last 30 days, plus messages over time, top posters and a weekday split for a selectable
   period (no hour heatmap — the bot's hourly buckets carry no channel). A member's profile adds
   an **activity-over-time** chart (messages and voice hours, daily or weekly buckets, from
-  `/members/{uid}/series`), and their top channels link into the channel drilldown. So the
-  site now consumes all 25 of the bot API's documented endpoints.
+  `/members/{uid}/series`), and their top channels link into the channel drilldown.
+  Two more admin pages go through the bot API's enforced **manager** tier, where the bot
+  re-checks the signed-in user's Manage Server right (or bot ownership) live on every call:
+  **Memory** (`/guild/{id}/memory`) lists the notes Kurisu's chat keeps about the server and
+  its members and lets an admin add, edit and delete them and switch the memory on or off
+  (`PUT /guild/{id}/data/memory`, `POST`/`DELETE /guild/{id}/data/memory/notes`,
+  `PATCH`/`DELETE /guild/{id}/data/memory/notes/{nid}`, all behind the same
+  `X-Requested-With` check as the export start), and **AI usage** (`/guild/{id}/usage`) shows
+  what the Claude-backed features used on the server: calls, tokens and an estimated cost per
+  day and per feature, for a week, month or year. The bot owner's **Bot health** page adds
+  the same table over all servers. A bot too old for these endpoints makes the pages say so
+  instead of failing.
 - **Member self-view** (`/me`) — any logged-in user can read *their own* full harmless profile
   (leveling + economy + activity stats) for any server they share with the bot, no admin rights
   needed. The viewed user id is always the session's own — a member can never read another

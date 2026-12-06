@@ -506,6 +506,36 @@ function initProfileSeries(url) {
   load();
 }
 
+// AI usage page: estimated cost per day. The tiles and the per-feature table
+// are rendered by the server for the same period, so a change of period
+// reloads the page instead of only this chart; the runner is still the
+// page's single runBoxes call, for the theme re-render.
+function initUsagePage(gid, period) {
+  // `period` is what the server rendered the tiles and table for. The select
+  // is set from it, never read: a browser restoring form state on Back would
+  // otherwise make the chart show another period than the rest of the page.
+  const select = document.getElementById("period-select");
+  select.value = period;
+  select.addEventListener("change", () => {
+    window.location.search = `?period=${encodeURIComponent(select.value)}`;
+  });
+  runBoxes([{
+    key: "usage",
+    box: document.getElementById("chart-usage").closest(".chart-box"),
+    fetch: () => fetchJSON(`/guild/${gid}/data/usage?period=${period}`),
+    render: (data) => {
+      const days = { week: 7, month: 30, year: 365 }[period] || 30;
+      const start = dayKey(new Date(Date.now() - (days - 1) * 86400000));
+      const filled = fillSeries(data.days, "day", start, ["cost"]);
+      const withYear = filled.labels.length > 1
+        && filled.labels[0].slice(0, 4) !== filled.labels[filled.labels.length - 1].slice(0, 4);
+      renderBarChart(
+        "chart-usage", "usage", filled.labels.map((d) => shortDay(d, withYear)), filled.values.cost, "Estimated cost (USD)"
+      );
+    },
+  }], null);
+}
+
 // Module level, not inside an init function: every chart page re-renders
 // from cache on a theme switch, through whichever runner it has.
 document.addEventListener("themechange", rerenderForTheme);

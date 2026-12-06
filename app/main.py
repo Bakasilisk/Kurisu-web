@@ -84,6 +84,26 @@ def _human_duration(seconds: int | float | None) -> str:
     return f"{s}s"
 
 
+def _usd(amount: float | None) -> str:
+    """Estimated cost for the usage tables: "$1.23", "<$0.01" for a non-zero
+    amount that would round to nothing, "—" when there is no price."""
+    if amount is None:
+        return "—"
+    if 0 < amount < 0.01:
+        return "<$0.01"
+    return f"${amount:,.2f}"
+
+
+def _compact(n: int | None) -> str:
+    """Token counts: 950, 12.3k, 2.1M."""
+    n = n or 0
+    if n < 1000:
+        return str(n)
+    if n < 1_000_000:
+        return f"{n / 1000:.1f}k"
+    return f"{n / 1_000_000:.1f}M"
+
+
 def _level_progress(xp: int, level: int) -> dict:
     start = _total_xp_for_level(level)
     nxt = _total_xp_for_level(level + 1)
@@ -123,6 +143,8 @@ app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), na
 templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 templates.env.filters["human_bytes"] = _human_bytes
 templates.env.filters["human_duration"] = _human_duration
+templates.env.filters["usd"] = _usd
+templates.env.filters["compact"] = _compact
 
 _ERROR_TEXT = {
     403: ("You don't have access to this server",
@@ -576,12 +598,21 @@ async def bot_health(request: Request):
         return RedirectResponse("/login")
     if not authz.is_owner(request):
         raise HTTPException(status_code=403, detail="forbidden")
+    bot_api = request.app.state.bot_api
     try:
-        health = await request.app.state.bot_api.health()
+        health = await bot_api.health()
     except BotAPIError:
         raise HTTPException(status_code=502, detail="bot API unavailable")
+    # Fetched apart from health, like the export status on the moderation
+    # page: a bot too old to have the endpoint must not blank this page. The
+    # bot checks the owner itself too, from the session's user id.
+    try:
+        usage = await bot_api.llm_usage_all(request.session["user"]["id"], "month")
+    except BotAPIError as e:
+        usage = None
+        logger.info("bot health: no LLM usage (%s)", e)
     return templates.TemplateResponse(
-        request, "health.html", _page_ctx(request, nav_active="bot", health=health)
+        request, "health.html", _page_ctx(request, nav_active="bot", health=health, usage=usage)
     )
 
 
@@ -636,6 +667,201 @@ async def moderation_page(request: Request, gid: str):
             features=features.get("cogs", []),
             export_job=export_job,
         ),
+    )
+
+
+# --- Manager pages: AI usage and Kurisu's notes -----------------------------
+# Both sit behind _require_access like every admin page, and on top of that
+# the bot re-checks the acting user's Manage Server right live on each call.
+# The user id handed to the bot always comes from the signed session.
+
+USAGE_PERIODS = ("week", "month", "year")
+# Why a manager page has no data: the bot is too old to know the endpoint, or
+# the part of it that answers isn't loaded.
+_MANAGER_STATES = {"outdated": "outdated", "unavailable": "unavailable"}
+
+
+def _manager_failure(e: BotAPIError) -> str:
+    """Map a BotAPIError from a manager-tier call to a page state, or raise
+    the HTTP error the user should see."""
+    reason = str(e)
+    if reason == "forbidden":
+        raise HTTPException(status_code=403, detail="forbidden")
+    if reason in _MANAGER_STATES:
+        return _MANAGER_STATES[reason]
+    if reason == "not_found":
+        # The bot knows the endpoint but not the guild: it has left the
+        # server since this session was created.
+        raise HTTPException(status_code=404, detail="not found")
+    raise HTTPException(status_code=502, detail="bot API unavailable")
+
+
+@app.get("/guild/{gid}/usage")
+async def usage_page(request: Request, gid: str, period: str = "month"):
+    redirect = _require_access(request, gid)
+    if redirect:
+        return redirect
+    if period not in USAGE_PERIODS:
+        period = "month"
+    bot_api = request.app.state.bot_api
+    usage, state = None, "ok"
+    try:
+        usage = await bot_api.llm_usage(gid, request.session["user"]["id"], period)
+    except BotAPIError as e:
+        state = _manager_failure(e)
+    try:
+        guild, switcher = await _guild_nav(bot_api, request, gid)
+    except BotAPIError:
+        raise HTTPException(status_code=502, detail="bot API unavailable")
+    return templates.TemplateResponse(
+        request, "usage.html",
+        _page_ctx(request, gid=gid, guild=guild, nav_active="usage", switcher=switcher,
+                  usage=usage, state=state, period=period),
+    )
+
+
+@app.get("/guild/{gid}/data/usage")
+async def data_usage(request: Request, gid: str, period: str = "month"):
+    redirect = _require_access(request, gid)
+    if redirect:
+        return redirect
+    if period not in USAGE_PERIODS:
+        period = "month"
+    try:
+        usage = await request.app.state.bot_api.llm_usage(gid, request.session["user"]["id"], period)
+    except BotAPIError as e:
+        if str(e) == "forbidden":
+            raise HTTPException(status_code=403, detail="forbidden")
+        raise HTTPException(status_code=502, detail="bot API unavailable")
+    return JSONResponse({"period": usage.get("period"), "days": usage.get("days", [])})
+
+
+@app.get("/guild/{gid}/memory")
+async def memory_page(request: Request, gid: str):
+    redirect = _require_access(request, gid)
+    if redirect:
+        return redirect
+    bot_api = request.app.state.bot_api
+    memory, state = None, "ok"
+    try:
+        memory = await bot_api.memory(gid, request.session["user"]["id"])
+    except BotAPIError as e:
+        state = _manager_failure(e)
+    # Who a new note can be about: the server's most active members, by name.
+    # Only a convenience for the form (anyone else goes in by user ID), so a
+    # failure here just leaves the list empty.
+    people = []
+    if memory is not None:
+        try:
+            top = await bot_api.top(gid, "all", limit=100)
+            people = [e["user"] for e in top.get("entries", []) if e["user"].get("name") != "Unknown"]
+        except (BotAPIError, KeyError, TypeError):
+            people = []
+    try:
+        guild, switcher = await _guild_nav(bot_api, request, gid)
+    except BotAPIError:
+        raise HTTPException(status_code=502, detail="bot API unavailable")
+    if memory is not None:
+        memory.setdefault("notes", [])
+    groups = _note_groups(memory["notes"]) if memory else []
+    return templates.TemplateResponse(
+        request, "memory.html",
+        _page_ctx(request, gid=gid, guild=guild, nav_active="memory", switcher=switcher,
+                  memory=memory, state=state, groups=groups,
+                  people=sorted(people, key=lambda u: u["name"].casefold())),
+    )
+
+
+def _note_groups(notes: list[dict]) -> list[dict]:
+    """Notes grouped by who they are about: the server first, then members by
+    name. Each group keeps the bot's order (newest first)."""
+    groups: dict[str | None, dict] = {}
+    for note in notes:
+        about = note.get("about")
+        key = about["id"] if about else None
+        group = groups.setdefault(key, {"about": about, "notes": []})
+        group["notes"].append(note)
+    return sorted(
+        groups.values(),
+        key=lambda g: (g["about"] is not None, (g["about"] or {}).get("name", "").casefold()),
+    )
+
+
+async def _memory_write(request: Request, gid: str, action: str, call):
+    """Shared shell of the routes that change notes: admin session, the
+    X-Requested-With check that stands in for a CSRF token (see the export
+    start route), then `call(bot_api, uid, body)` with the session's user id.
+    The bot's status and JSON go back to the browser as they are."""
+    redirect = _require_access(request, gid)
+    if redirect:
+        return redirect
+    if request.headers.get("x-requested-with") != "fetch":
+        raise HTTPException(status_code=400, detail="bad request")
+    uid = request.session["user"]["id"]
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    try:
+        status, payload = await call(request.app.state.bot_api, uid, body)
+    except BotAPIError as e:
+        reason = str(e)
+        if reason in _MANAGER_STATES:
+            return JSONResponse({"error": reason}, status_code=503)
+        raise HTTPException(status_code=502, detail="bot API unavailable")
+    # Ids only, never note text.
+    logger.info("memory %s | guild=%s user=%s status=%s", action, gid, uid, status)
+    return JSONResponse(payload, status_code=status)
+
+
+@app.put("/guild/{gid}/data/memory")
+async def data_memory_set(request: Request, gid: str):
+    return await _memory_write(
+        request, gid, "toggle",
+        lambda api, uid, body: api.memory_set(gid, uid, body.get("enabled")),
+    )
+
+
+@app.post("/guild/{gid}/data/memory/notes")
+async def data_note_add(request: Request, gid: str):
+    return await _memory_write(
+        request, gid, "add",
+        lambda api, uid, body: api.note_add(gid, uid, body.get("text"), body.get("about")),
+    )
+
+
+@app.patch("/guild/{gid}/data/memory/notes/{nid}")
+async def data_note_edit(request: Request, gid: str, nid: int):
+    return await _memory_write(
+        request, gid, f"edit note={nid}",
+        lambda api, uid, body: api.note_edit(gid, uid, nid, body.get("text")),
+    )
+
+
+@app.delete("/guild/{gid}/data/memory/notes/{nid}")
+async def data_note_delete(request: Request, gid: str, nid: int):
+    return await _memory_write(
+        request, gid, f"delete note={nid}",
+        lambda api, uid, body: api.note_delete(gid, uid, nid),
+    )
+
+
+@app.delete("/guild/{gid}/data/memory/notes")
+async def data_notes_delete(request: Request, gid: str, about: str | None = None, all: str | None = None):
+    # Exactly one selector, and "all" only with the typed word: checked here
+    # as well as in the bot, so a malformed request never leaves this app.
+    if (about is None) == (all is None) or (all is not None and all != "confirm") or (
+        about is not None and not about.isdigit()
+    ):
+        redirect = _require_access(request, gid)
+        if redirect:
+            return redirect
+        raise HTTPException(status_code=400, detail="bad request")
+    return await _memory_write(
+        request, gid, "delete all" if all else f"delete about={about}",
+        lambda api, uid, body: api.notes_delete(gid, uid, about=about, everything=all is not None),
     )
 
 

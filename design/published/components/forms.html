@@ -1,4 +1,4 @@
-<!-- @dsCard group="Components" name="Controls & progress" subtitle="Period selector, XP progress bar, empty state" viewport="680x620" -->
+<!-- @dsCard group="Components" name="Controls & progress" subtitle="Period selector, text fields, XP progress bar, empty state" viewport="680x620" -->
 <!doctype html>
 <html lang="en">
 <head>
@@ -32,7 +32,24 @@
     <option>All time</option>
   </select>
 </div>
-<p class="note">The only form control in the app. A native <code>&lt;select&gt;</code> with <code>font: inherit</code>, sitting on <code>--surface-1</code> inside a <code>--radius-md</code> border — the one place that radius is used. The border transitions to <code>--brand</code> on hover; focus is the global ring. The chevron stays the platform's own, so it matches the user's OS rather than needing a background image.</p>
+<p class="note">The app's original form control. A native <code>&lt;select&gt;</code> with <code>font: inherit</code>, sitting on <code>--surface-1</code> inside a <code>--radius-md</code> border — the one place that radius is used. The border transitions to <code>--brand</code> on hover; focus is the global ring. The chevron stays the platform's own, so it matches the user's OS rather than needing a background image.</p>
+
+<div class="demo-head">Text fields</div>
+<div class="note-form" style="margin-top:0">
+  <div class="note-form-row">
+    <label class="field-label">About
+      <select class="field"><option>The server</option><option>Makise Kurisu</option></select>
+    </label>
+  </div>
+  <label class="field-label">Note
+    <textarea class="field" rows="2">Mondays are banana day.</textarea>
+  </label>
+  <div class="note-form-row">
+    <button type="button" class="button">Add note</button>
+    <span class="caption">23/200</span>
+  </div>
+</div>
+<p class="note">The memory page is the first that takes typed input. One class, <code>.field</code>, for <code>&lt;input&gt;</code>, <code>&lt;textarea&gt;</code> and <code>&lt;select&gt;</code>: <code>--surface-1</code>, a 1px <code>--border</code>, <code>--radius-md</code>, <code>font: inherit</code> at <code>.9rem</code>. Hover turns the border to <code>--brand</code>; focus keeps that border and adds a 3px <code>--brand-soft</code> ring in place of the global outline. Labels (<code>.field-label</code>) stack above their field in <code>--text-secondary</code> at <code>.85rem</code>. A form sits in <code>.note-form</code>, a <code>--surface-1</code> card on <code>--radius-lg</code> with <code>--shadow-1</code>; <code>.note-form-danger</code> tints its border with <code>--critical-text</code> for the one irreversible form. The result of the last change shows in <code>.form-message</code>, tinted green, or red with <code>.form-message-critical</code>.</p>
 
 <div class="demo-head">Progress</div>
 <div class="panel">

@@ -14,7 +14,7 @@ easy to get wrong.
 ## Looking at the site
 
 Every page is behind Discord OAuth *and* a live bot API, so you cannot just
-open one. Use the preview harness instead — it renders all 15 pages with
+open one. Use the preview harness instead — it renders every page with
 fabricated data, no login and no bot required:
 
 ```bash
@@ -56,8 +56,8 @@ walks.) The export card starts a background job on the bot
 (`POST /guild/{id}/data/export`) and polls it (`GET`, every 3s while
 running), then serves the finished CSV at `GET /guild/{id}/export.csv`.
 
-`POST /guild/{id}/data/export` is the app's first `POST` route — everything
-else is a GET, including the "start" naming of that action. It's guarded by a
+`POST /guild/{id}/data/export` was the app's first non-GET route; the memory
+page's routes (see below) are the only others. It's guarded by a
 `X-Requested-With: fetch` header check instead of a CSRF token: a custom
 header forces a CORS preflight this app never answers, so a bare cross-site
 `<form>` or blind `fetch()` can't attach it. That's on top of the session
@@ -80,6 +80,37 @@ next to "Start export"), forwarded to the bot unvalidated — same
 pass-through division of labor as `period`/`limit` elsewhere — the 1–12 bound
 lives solely in the bot, which clamps and echoes the effective value back as
 `weeks` in the job JSON.
+
+## Memory and AI usage
+
+`/guild/{id}/memory` and `/guild/{id}/usage` are the two pages on the bot
+API's **manager** tier: besides `_require_access`, every call hands the bot
+the session's user id as `requested_by` and the bot checks Manage Server (or
+bot ownership) live. Use `BotAPIClient._manager_get` / `_manager_send` for
+anything on that tier — they turn a bot 403 into `"forbidden"` (a 403 page)
+and a 404 without the bot's JSON error body into `"outdated"`, which the
+pages render as "the bot needs updating" rather than a 502. Deploy the bot
+first.
+
+The memory page's changes (`app/static/js/memory.js`, `initMemory(gid)`) all
+go through `_memory_write` in `main.py`: admin session, the same
+`X-Requested-With: fetch` check as the export start, user id from the session,
+bot status and JSON passed through. Note text reaches the page only through
+Jinja autoescape or `textContent`, and neither app logs it — ids only. Adds
+and every delete reload the page (the server groups, orders and counts the
+list); an edit and the on/off switch update in place. Destructive
+buttons arm on the first click instead of opening a browser dialog.
+
+The preview's fetch stub answers non-GET requests with canned success, so the
+page's reactions can be looked at there; nothing is stored. `memory_empty` and
+`usage_outdated` are the variants worth a look besides the defaults.
+
+The usage page's period select reloads the page (`?period=`), because the
+tiles and table are server-rendered for the same period; its chart is still
+loaded through the page's one `runBoxes` call.
+
+`.note` is taken by the design docs' demo scaffolding
+(`design/published/components/*.html`), so a note row is `.note-item`.
 
 ## Design workflow
 

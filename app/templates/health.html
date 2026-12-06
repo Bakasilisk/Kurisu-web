@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_usage_table.html" import usage_table %}
 {% block title %}Bot health — Kurisu Stats{% endblock %}
 {% block content %}
 <h1>Bot health</h1>
@@ -69,6 +70,37 @@
   </div>
   {% else %}
   <p class="empty">No data files found.</p>
+  {% endif %}
+</section>
+
+<section class="section">
+  <h2>AI usage, last 30 days</h2>
+  {% if not usage %}
+  <p class="empty">The bot didn't report usage — it may need updating.</p>
+  {% else %}
+  <p class="empty">
+    Every server plus the calls that belong to none. Estimated from counted tokens at list
+    prices{% if usage.since %}, counting since {{ usage.since }}{% endif %}:
+    <strong>{{ usage.totals.cost | usd }}</strong> for {{ "{:,}".format(usage.totals.calls) }} calls{% if usage.totals.unpriced %}, not including tokens without a known price{% endif %}.
+  </p>
+  {% if usage.scopes %}
+  <div class="table-scroll">
+    <table class="stat-table">
+      <tr><th>Server</th><th>Calls</th><th>Failed</th><th>Est. cost</th></tr>
+      {% for s in usage.scopes %}
+      <tr>
+        <td>{% if s.guild %}<a href="/guild/{{ s.guild.id }}/usage">{{ s.guild.name }}</a>{% elif s.scope == "global" %}No server (reminders){% else %}Unknown server {{ s.scope }}{% endif %}</td>
+        <td>{{ "{:,}".format(s.calls) }}</td>
+        <td>{{ "{:,}".format(s.failed) }}</td>
+        <td>{{ s.cost | usd }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+  {{ usage_table(usage.features) }}
+  {% else %}
+  <p class="empty">No calls in this period.</p>
+  {% endif %}
   {% endif %}
 </section>
 {% endblock %}

@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}Memory — {{ guild.name }} — Kurisu Stats{% endblock %}
+{% block content %}
+<h1>Memory</h1>
+{% if state == "outdated" %}
+<p class="empty">The bot needs updating before its notes can be managed here. Nothing is wrong with this server.</p>
+{% elif state == "unavailable" %}
+<p class="empty">Kurisu's chat feature isn't running right now, so her notes can't be shown.</p>
+{% else %}
+<p class="empty">
+  The notes Kurisu keeps about this server and its members between conversations. She reads the
+  ones about the server and about whoever takes part in a conversation, and writes new ones
+  herself. A change here applies to conversations started afterwards. Members can see and delete
+  the notes about themselves with <code>/mynotes</code> in Discord.
+</p>
+
+<section class="section" id="memory" data-limit="{{ memory.note_limit }}">
+  <div class="memory-bar">
+    <span id="memory-state" class="badge {{ 'badge-good' if memory.enabled else 'badge-neutral' }}">{{ "On" if memory.enabled else "Off" }}</span>
+    <button type="button" class="button button-quiet" id="memory-toggle" data-enabled="{{ 'true' if memory.enabled else 'false' }}">{{ "Turn memory off" if memory.enabled else "Turn memory on" }}</button>
+    <span class="caption" id="memory-hint">{{ "She reads her notes and takes new ones." if memory.enabled else "She neither reads nor takes notes. The existing ones are kept." }}</span>
+  </div>
+  <p id="memory-message" class="form-message" role="status" hidden></p>
+
+  <form id="note-add" class="note-form">
+    <h2>Add a note</h2>
+    <div class="note-form-row">
+      <label class="field-label">About
+        <select id="note-about" class="field">
+          <option value="">The server</option>
+          {% for u in people %}<option value="{{ u.id }}">{{ u.name }}</option>{% endfor %}
+          <option value="other">Someone else (user ID)…</option>
+        </select>
+      </label>
+      <label class="field-label" id="note-about-id-wrap" hidden>User ID
+        <input type="text" id="note-about-id" class="field" inputmode="numeric" pattern="[0-9]{5,20}" autocomplete="off">
+      </label>
+    </div>
+    <label class="field-label">Note
+      <textarea id="note-text" class="field" rows="2" maxlength="{{ memory.note_limit }}" required></textarea>
+    </label>
+    <div class="note-form-row">
+      <button type="submit" class="button">Add note</button>
+      <span class="caption" id="note-count">0/{{ memory.note_limit }}</span>
+    </div>
+  </form>
+
+  <div class="charts-header">
+    <h2>Notes ({{ memory.notes | length }})</h2>
+    {% if memory.notes %}
+    <label class="field-label field-inline">Filter
+      <input type="search" id="note-search" class="field" placeholder="Text, name or number">
+    </label>
+    {% endif %}
+  </div>
+  {% if not groups %}
+  <p class="empty">No notes yet.</p>
+  {% endif %}
+  {% for g in groups %}
+  <section class="note-group" data-about="{{ g.about.id if g.about else '' }}" data-name="{{ g.about.name if g.about else 'server' }}">
+    <div class="note-group-head">
+      <h3>
+        {% if not g.about %}About the server
+        {% elif g.about.name == "Unknown" %}Unknown member <span class="caption">ID {{ g.about.id }}</span>
+        {% else %}<a href="/guild/{{ guild.id }}/member/{{ g.about.id }}">{{ g.about.name }}</a>{% endif %}
+        <span class="caption">{{ g.notes | length }}</span>
+      </h3>
+      {% if g.about %}
+      <button type="button" class="button button-danger button-sm" data-forget-member="{{ g.about.id }}">Delete all about this member</button>
+      {% endif %}
+    </div>
+    <ul class="note-list">
+      {% for n in g.notes %}
+      <li class="note-item" data-id="{{ n.id }}">
+        <span class="note-id">#{{ n.id }}</span>
+        <div class="note-body">
+          <p class="note-text">{{ n.text }}</p>
+          <p class="caption note-origin">{% if n.source == "mod" %}Entered by {{ n.by.name }}{% else %}Kurisu, from a message by {{ n.by.name }}{% endif %} · {{ n.ts[:10] }}</p>
+        </div>
+        <div class="note-actions">
+          <button type="button" class="button button-quiet button-sm" data-edit>Edit</button>
+          <button type="button" class="button button-danger button-sm" data-delete>Delete</button>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+
+  {% if memory.notes %}
+  <form id="notes-clear" class="note-form note-form-danger">
+    <h2>Delete every note</h2>
+    <p class="empty">Removes all {{ memory.notes | length }} notes of this server. This can't be undone.</p>
+    <div class="note-form-row">
+      <label class="field-label"><span>Type <code>confirm</code> to enable the button</span>
+        <input type="text" id="notes-clear-word" class="field" autocomplete="off">
+      </label>
+      <button type="submit" class="button button-danger" disabled>Delete all notes</button>
+    </div>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if state == "ok" %}
+<script src="/static/js/memory.js?v=1"></script>
+<script>initMemory("{{ guild.id }}");</script>
+{% endif %}
+{% endblock %}

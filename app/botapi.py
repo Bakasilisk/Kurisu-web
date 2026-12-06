@@ -20,7 +20,7 @@ class BotAPIClient:
     shared httpx.AsyncClient for the app's lifetime (created/closed in
     main.py's lifespan, not per-request). Mostly read-only, except the export
     endpoints (_post, export_start), which kick off a background job on the
-    bot."""
+    bot, and the note management (_manager_send)."""
 
     def __init__(self, client: httpx.AsyncClient, base_url: str = BOT_API_BASE, api_key: str = WEBAPI_KEY):
         self._client = client
@@ -62,6 +62,107 @@ class BotAPIClient:
         if resp.status_code == 503:
             raise BotAPIError("unavailable")
         return resp.status_code, resp.json()
+
+    async def _manager_get(self, path: str, params: dict) -> dict:
+        """GET for the bot's manager-tier endpoints (notes, LLM usage), which
+        re-check the acting user live. Unlike _get, a 403 is a real answer
+        ("forbidden": the session's cached rights are stale), and a 404
+        without the bot's JSON error body means the route itself is missing:
+        the bot runs a version older than this app ("outdated")."""
+        try:
+            resp = await self._client.get(
+                f"{self._base_url}{path}", params=params, headers=self._headers, timeout=10.0
+            )
+        except httpx.HTTPError as e:
+            raise BotAPIError(str(e)) from e
+        if resp.status_code == 200:
+            try:
+                payload = resp.json()
+            except ValueError:
+                payload = None
+            if not isinstance(payload, dict):
+                raise BotAPIError("bot API sent no JSON object")
+            return payload
+        raise BotAPIError(self._manager_error(resp))
+
+    @staticmethod
+    def _manager_error(resp: httpx.Response) -> str:
+        if resp.status_code == 403:
+            return "forbidden"
+        if resp.status_code == 503:
+            return "unavailable"
+        if resp.status_code == 401:
+            return "unauthorized"
+        if resp.status_code == 404:
+            try:
+                known = isinstance(resp.json(), dict)
+            except ValueError:
+                known = False
+            return "not_found" if known else "outdated"
+        return f"bot API answered {resp.status_code}"
+
+    async def _manager_send(self, method: str, path: str, *, params: dict | None = None,
+                            json: dict | None = None) -> tuple[int, dict]:
+        """A change to Kurisu's notes. Like _post, statuses the browser should
+        see (400/403/404/409 with the bot's JSON error) are passed through;
+        transport trouble, a missing route and 401/503 raise."""
+        try:
+            resp = await self._client.request(
+                method, f"{self._base_url}{path}", params=params, json=json,
+                headers=self._headers, timeout=10.0,
+            )
+        except httpx.HTTPError as e:
+            raise BotAPIError(str(e)) from e
+        try:
+            payload = resp.json()
+        except ValueError:
+            payload = None
+        if resp.status_code in (401, 503) or not isinstance(payload, dict):
+            raise BotAPIError(self._manager_error(resp))
+        return resp.status_code, payload
+
+    async def llm_usage(self, gid: str, requested_by: str, period: str = "month") -> dict:
+        return await self._manager_get(
+            f"/api/guilds/{gid}/llm-usage", {"requested_by": requested_by, "period": period}
+        )
+
+    async def llm_usage_all(self, requested_by: str, period: str = "month") -> dict:
+        return await self._manager_get("/api/llm-usage", {"requested_by": requested_by, "period": period})
+
+    async def memory(self, gid: str, requested_by: str) -> dict:
+        return await self._manager_get(f"/api/guilds/{gid}/memory", {"requested_by": requested_by})
+
+    async def memory_set(self, gid: str, requested_by: str, enabled) -> tuple[int, dict]:
+        return await self._manager_send(
+            "PUT", f"/api/guilds/{gid}/memory", json={"requested_by": requested_by, "enabled": enabled}
+        )
+
+    async def note_add(self, gid: str, requested_by: str, text, about) -> tuple[int, dict]:
+        return await self._manager_send(
+            "POST", f"/api/guilds/{gid}/memory/notes",
+            json={"requested_by": requested_by, "text": text, "about": about},
+        )
+
+    async def note_edit(self, gid: str, requested_by: str, nid: int, text) -> tuple[int, dict]:
+        return await self._manager_send(
+            "PATCH", f"/api/guilds/{gid}/memory/notes/{nid}", json={"requested_by": requested_by, "text": text}
+        )
+
+    async def note_delete(self, gid: str, requested_by: str, nid: int) -> tuple[int, dict]:
+        return await self._manager_send(
+            "DELETE", f"/api/guilds/{gid}/memory/notes/{nid}", params={"requested_by": requested_by}
+        )
+
+    async def notes_delete(self, gid: str, requested_by: str, *, about: str | None = None,
+                           everything: bool = False) -> tuple[int, dict]:
+        """Bulk delete: every note about one user, or (everything=True) all of
+        the guild's notes."""
+        params = {"requested_by": requested_by}
+        if everything:
+            params["all"] = "confirm"
+        else:
+            params["about"] = about
+        return await self._manager_send("DELETE", f"/api/guilds/{gid}/memory/notes", params=params)
 
     async def meta(self) -> dict:
         return await self._get("/api/meta")

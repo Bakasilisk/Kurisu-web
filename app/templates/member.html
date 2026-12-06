@@ -16,7 +16,7 @@
 {{ top_channels(profile.top_channels, guild.id, can_admin) }}
 {% endblock %}
 {% block scripts %}
-<script src="/static/js/dashboard.js?v=1"></script>
+<script src="/static/js/dashboard.js?v=2"></script>
 <script>
 formatVoiceSeconds();
 initProfileSeries("/guild/{{ guild.id }}/data/member/{{ profile.user.id }}/series");

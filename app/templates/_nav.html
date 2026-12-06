@@ -14,6 +14,8 @@
   {% if can_admin %}
   <a class="tab" href="/guild/{{ guild.id }}/quietest" {% if nav_active == "quietest" %}aria-current="page"{% endif %}>Quietest</a>
   <a class="tab" href="/guild/{{ guild.id }}/moderation" {% if nav_active == "moderation" %}aria-current="page"{% endif %}>Moderation</a>
+  <a class="tab" href="/guild/{{ guild.id }}/memory" {% if nav_active == "memory" %}aria-current="page"{% endif %}>Memory</a>
+  <a class="tab" href="/guild/{{ guild.id }}/usage" {% if nav_active == "usage" %}aria-current="page"{% endif %}>AI usage</a>
   {% endif %}
 </nav>
 {% endmacro %}

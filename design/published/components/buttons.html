@@ -1,4 +1,4 @@
-<!-- @dsCard group="Components" name="Buttons & badges" subtitle="Gradient pill button, three badge tones, focus ring" viewport="680x560" -->
+<!-- @dsCard group="Components" name="Buttons & badges" subtitle="Gradient pill button and its quiet and danger variants, three badge tones, focus ring" viewport="680x560" -->
 <!doctype html>
 <html lang="en">
 <head>
@@ -28,7 +28,7 @@
   <a href="#" class="button">Sign in with Discord</a>
   <button type="button" class="button">Refresh</button>
 </div>
-<p class="note">One button, one treatment — a gradient pill on <code>--brand-grad</code> with white text and <code>--shadow-brand</code> beneath it, plus an <code>inset 0 1px 0</code> white highlight along the top edge so the pill reads as lit rather than flat. Still no secondary or ghost variant. Hover brightens 6% and deepens the glow; active drops 1px and collapses the shadow to <code>--shadow-1</code>.</p>
+<p class="note">One button, one treatment — a gradient pill on <code>--brand-grad</code> with white text and <code>--shadow-brand</code> beneath it, plus an <code>inset 0 1px 0</code> white highlight along the top edge so the pill reads as lit rather than flat. It stays the one primary action of a block; the two variants below exist for the memory page only. Hover brightens 6% and deepens the glow; active drops 1px and collapses the shadow to <code>--shadow-1</code>.</p>
 
 <div class="demo-head">Disabled &amp; paired actions</div>
 <div class="row">
@@ -36,6 +36,15 @@
   <a href="#" class="button">Download CSV</a>
 </div>
 <p class="note">The export card on the moderation page (the first place two buttons sit side by side, and the first disabled state) reuses this one treatment rather than adding a variant: <code>opacity: .55</code>, <code>cursor: not-allowed</code>, and the active-state's <code>transform: none</code>, with hover's brighten/glow reset back to the resting <code>--shadow-brand</code> so a disabled button doesn't light up on mouseover with nothing to click. <code>.export-actions</code> is a plain flex row at <code>gap: var(--space-3)</code> — no new spacing idea, same gap this row demo uses.</p>
+
+<div class="demo-head">Quiet, danger &amp; small</div>
+<div class="row">
+  <button type="button" class="button button-quiet">Turn memory off</button>
+  <button type="button" class="button button-quiet button-sm">Edit</button>
+  <button type="button" class="button button-danger button-sm">Delete</button>
+  <button type="button" class="button button-danger" disabled>Delete all notes</button>
+</div>
+<p class="note">The memory page puts an action on every row, where a gradient pill per note would shout. <code>.button-quiet</code> is the same pill on <code>--surface-1</code> with a 1px <code>--border</code> and <code>--shadow-1</code>; hover turns the border to <code>--brand</code> with a 3px <code>--brand-softer</code> ring and no brightness change. <code>.button-danger</code> takes <code>--critical-text</code> for its label, a 10% tint of it over <code>--surface-1</code> as fill and 35% as border; hover deepens the fill to 18%. <code>.button-sm</code> only reduces padding (<code>--space-1</code> / <code>--space-3</code>) and type (<code>.8rem</code>). A destructive button asks again in place — its label changes for four seconds — rather than opening a dialog.</p>
 
 <div class="demo-head">Badges</div>
 <div class="row">

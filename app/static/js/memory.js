@@ -1,0 +1,240 @@
+// Memory page (memory.html): manage Kurisu's notes. Like export.js this is
+// plain fetch against the page's own /data/ routes, which forward to the bot
+// with the signed-in user's id; every changing request carries
+// X-Requested-With (the routes refuse it otherwise). Note text only ever
+// reaches the DOM through textContent / input values, never innerHTML.
+
+function initMemory(gid) {
+  const root = document.getElementById("memory");
+  if (!root) return;
+  const base = `/guild/${gid}/data/memory`;
+  const message = document.getElementById("memory-message");
+
+  function say(text, critical) {
+    message.textContent = text;
+    message.classList.toggle("form-message-critical", !!critical);
+    message.hidden = !text;
+  }
+
+  // -> {status, data}, or null after showing why the request got nowhere.
+  async function send(method, url, body) {
+    let resp;
+    try {
+      resp = await fetch(url, {
+        method,
+        headers: { "X-Requested-With": "fetch", "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch (e) {
+      say("Couldn't reach the server. Nothing was changed.", true);
+      return null;
+    }
+    const contentType = resp.headers.get("content-type") || "";
+    if (resp.redirected) {
+      say("Session expired — reload the page.", true);
+      return null;
+    }
+    if (!contentType.includes("application/json")) {
+      say("Something went wrong on the server. Reload the page to see the current state.", true);
+      return null;
+    }
+    let data = {};
+    try { data = await resp.json(); } catch (e) { /* keep {} */ }
+    return { status: resp.status, data };
+  }
+
+  // Shows the reason for a refused change; true if the request succeeded.
+  function succeeded(result) {
+    if (!result) return false;
+    if (result.status >= 200 && result.status < 300) return true;
+    const reasons = {
+      403: "You're no longer permitted to manage this server's notes.",
+      409: "She already has that note.",
+      // The bot may have got the request before the connection gave up.
+      502: "The bot didn't answer. Reload the page to see whether the change went through.",
+      503: "The bot can't do that right now. Nothing was changed.",
+    };
+    let text = reasons[result.status];
+    if (!text && result.data.error === "unknown note") text = "That note no longer exists — reload the page.";
+    if (!text && result.data.error === "empty text") text = "That note is empty.";
+    if (!text && result.data.error === "invalid about") text = "That isn't a user ID.";
+    say(text || "That didn't work. Nothing was changed.", true);
+    return false;
+  }
+
+  // --- On / off ---------------------------------------------------------
+  const toggle = document.getElementById("memory-toggle");
+  toggle.addEventListener("click", async () => {
+    const enable = toggle.dataset.enabled !== "true";
+    toggle.disabled = true;
+    const result = await send("PUT", base, { enabled: enable });
+    toggle.disabled = false;
+    if (!succeeded(result)) return;
+    toggle.dataset.enabled = String(enable);
+    toggle.textContent = enable ? "Turn memory off" : "Turn memory on";
+    const badge = document.getElementById("memory-state");
+    badge.textContent = enable ? "On" : "Off";
+    badge.className = `badge ${enable ? "badge-good" : "badge-neutral"}`;
+    document.getElementById("memory-hint").textContent = enable
+      ? "She reads her notes and takes new ones."
+      : "She neither reads nor takes notes. The existing ones are kept.";
+    say(enable ? "Memory is on." : "Memory is off.");
+  });
+
+  // --- Add ----------------------------------------------------------------
+  const form = document.getElementById("note-add");
+  const about = document.getElementById("note-about");
+  const aboutId = document.getElementById("note-about-id");
+  const aboutIdWrap = document.getElementById("note-about-id-wrap");
+  const text = document.getElementById("note-text");
+  const count = document.getElementById("note-count");
+  const limit = Number(root.dataset.limit) || 200;
+
+  about.addEventListener("change", () => {
+    const other = about.value === "other";
+    aboutIdWrap.hidden = !other;
+    aboutId.required = other;
+    // A hidden field still takes part in form validation: an unfinished ID
+    // left in it would block "Add note" without any visible reason.
+    aboutId.disabled = !other;
+    if (!other) aboutId.value = "";
+  });
+  text.addEventListener("input", () => { count.textContent = `${text.value.length}/${limit}`; });
+
+  form.addEventListener("submit", async (evt) => {
+    evt.preventDefault();
+    const subject = about.value === "other" ? aboutId.value.trim() : about.value;
+    const button = form.querySelector("button[type=submit]");
+    button.disabled = true;
+    const result = await send("POST", `${base}/notes`, { text: text.value, about: subject || null });
+    button.disabled = false;
+    // The list is grouped and ordered by the server, so show the new note by
+    // reloading instead of guessing where it belongs.
+    if (succeeded(result)) window.location.reload();
+  });
+
+  // --- Edit and delete one note ---------------------------------------------
+  // A destructive button asks once more in place: the first click arms it for
+  // a few seconds, the second one acts. No browser dialog.
+  function armed(button, label) {
+    if (button.dataset.armed === "true") return true;
+    const original = button.textContent;
+    button.dataset.armed = "true";
+    button.textContent = label;
+    setTimeout(() => {
+      if (!button.isConnected) return;
+      button.dataset.armed = "false";
+      button.textContent = original;
+    }, 4000);
+    return false;
+  }
+
+  function startEdit(item) {
+    if (item.querySelector(".note-edit")) return;
+    const body = item.querySelector(".note-body");
+    const shown = item.querySelector(".note-text");
+    const box = document.createElement("div");
+    box.className = "note-edit";
+    const area = document.createElement("textarea");
+    area.className = "field";
+    area.rows = 2;
+    area.maxLength = limit;
+    area.value = shown.textContent;
+    const row = document.createElement("div");
+    row.className = "note-form-row";
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "button button-sm";
+    save.textContent = "Save";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "button button-quiet button-sm";
+    cancel.textContent = "Cancel";
+    row.append(save, cancel);
+    box.append(area, row);
+    shown.hidden = true;
+    body.prepend(box);
+    area.focus();
+    const close = () => { box.remove(); shown.hidden = false; };
+    cancel.addEventListener("click", close);
+    save.addEventListener("click", async () => {
+      // Cancel is locked too: closing mid-request would let a second editor
+      // open on this note before the answer arrives.
+      save.disabled = true;
+      cancel.disabled = true;
+      const result = await send("PATCH", `${base}/notes/${item.dataset.id}`, { text: area.value });
+      save.disabled = false;
+      cancel.disabled = false;
+      if (!succeeded(result)) return;
+      shown.textContent = result.data.text;
+      const origin = item.querySelector(".note-origin");
+      if (origin && result.data.by) {
+        origin.textContent = `Entered by ${result.data.by.name} · ${String(result.data.ts).slice(0, 10)}`;
+      }
+      close();
+      say(`Note #${item.dataset.id} updated.`);
+    });
+  }
+
+  root.addEventListener("click", async (evt) => {
+    const button = evt.target.closest("button");
+    if (!button) return;
+    const item = button.closest(".note-item");
+    if (button.hasAttribute("data-edit") && item) {
+      startEdit(item);
+    } else if (button.hasAttribute("data-delete") && item) {
+      if (!armed(button, "Really delete?")) return;
+      button.disabled = true;
+      const result = await send("DELETE", `${base}/notes/${item.dataset.id}`);
+      button.disabled = false;
+      // Deletes reload: the counts, the empty state and the danger zone are
+      // all rendered by the server from the list.
+      if (succeeded(result)) window.location.reload();
+    } else if (button.dataset.forgetMember) {
+      if (!armed(button, "Really delete all of them?")) return;
+      button.disabled = true;
+      const result = await send("DELETE", `${base}/notes?about=${encodeURIComponent(button.dataset.forgetMember)}`);
+      button.disabled = false;
+      if (succeeded(result)) window.location.reload();
+    }
+  });
+
+  // --- Delete everything ------------------------------------------------------
+  const clear = document.getElementById("notes-clear");
+  if (clear) {
+    const word = document.getElementById("notes-clear-word");
+    const button = clear.querySelector("button[type=submit]");
+    word.addEventListener("input", () => { button.disabled = word.value.trim() !== "confirm"; });
+    clear.addEventListener("submit", async (evt) => {
+      evt.preventDefault();
+      if (word.value.trim() !== "confirm") return;
+      button.disabled = true;
+      const result = await send("DELETE", `${base}/notes?all=confirm`);
+      if (succeeded(result)) window.location.reload();
+      else button.disabled = false;
+    });
+  }
+
+  // --- Filter -------------------------------------------------------------------
+  const search = document.getElementById("note-search");
+  if (search) {
+    search.addEventListener("input", () => {
+      const needle = search.value.trim().toLowerCase();
+      root.querySelectorAll(".note-group").forEach((group) => {
+        // Only what the placeholder promises: the subject's name, the note's
+        // text and its number. Not the buttons, dates or counts around them.
+        const name = (group.dataset.name || "").toLowerCase();
+        let any = false;
+        group.querySelectorAll(".note-item").forEach((item) => {
+          const own = `#${item.dataset.id} ${item.querySelector(".note-text").textContent}`.toLowerCase();
+          const hit = !needle || name.includes(needle) || own.includes(needle);
+          item.hidden = !hit;
+          any = any || hit;
+        });
+        group.hidden = !any;
+      });
+    });
+  }
+}
+
+window.initMemory = initMemory;

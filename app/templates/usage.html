@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% from "_usage_table.html" import usage_table %}
+{% block title %}AI usage — {{ guild.name }} — Kurisu Stats{% endblock %}
+{% block content %}
+<h1>AI usage</h1>
+{% if state == "outdated" %}
+<p class="empty">The bot needs updating before it can report usage. Nothing is wrong with this server.</p>
+{% elif state == "unavailable" %}
+<p class="empty">The bot can't report usage right now.</p>
+{% else %}
+<p class="empty">
+  What Kurisu's Claude-backed features used on this server. Costs are an estimate from counted
+  tokens at list prices, in US dollars — not an invoice.
+  {% if usage.since %}Counting started {{ usage.since }}; nothing earlier is on record.{% else %}Nothing has been counted yet.{% endif %}
+</p>
+
+<section class="cards">
+  <div class="card card-hero">
+    <span class="label">Estimated cost</span>
+    <span class="value">{{ usage.totals.cost | usd }}</span>
+    <span class="caption">{% if usage.totals.unpriced %}Some tokens have no known price and are not included{% else %}Last {{ period }}{% endif %}</span>
+  </div>
+  <div class="card card-hero">
+    <span class="label">Calls</span>
+    <span class="value">{{ "{:,}".format(usage.totals.calls) }}</span>
+    <span class="caption">{{ "{:,}".format(usage.totals.failed) }} without a usable answer</span>
+  </div>
+  <div class="card card-hero">
+    <span class="label">Tokens</span>
+    <span class="value">{{ (usage.totals.input + usage.totals.output + usage.totals.cache_read + usage.totals.cache_write) | compact }}</span>
+    <span class="caption">{{ usage.totals.cache_read | compact }} read from cache · {{ "{:,}".format(usage.totals.searches) }} web searches</span>
+  </div>
+</section>
+
+<section class="charts-section">
+  <div class="charts-header">
+    <h2>Cost per day</h2>
+    <label class="period-selector">Period:
+      <select id="period-select" autocomplete="off">
+        <option value="week" {% if period == "week" %}selected{% endif %}>Week</option>
+        <option value="month" {% if period == "month" %}selected{% endif %}>Month</option>
+        <option value="year" {% if period == "year" %}selected{% endif %}>Year</option>
+      </select>
+    </label>
+  </div>
+  <section class="charts">
+    <div class="chart-box chart-box-wide">
+      <h2>Estimated cost (USD)</h2>
+      <div class="chart-canvas-wrap"><canvas id="chart-usage"></canvas></div>
+      <p class="caption">Daily totals, days in UTC</p>
+    </div>
+  </section>
+</section>
+
+<section class="section">
+  <h2>By feature</h2>
+  {% if usage.features %}
+  {{ usage_table(usage.features) }}
+  <p class="caption">One row per feature and answering model. "Failed" calls may have used no tokens. Input excludes cached tokens.</p>
+  {% else %}
+  <p class="empty">No calls in this period.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if state == "ok" %}
+<script src="/static/js/dashboard.js?v=2"></script>
+<script>initUsagePage("{{ guild.id }}", "{{ period }}");</script>
+{% endif %}
+{% endblock %}
