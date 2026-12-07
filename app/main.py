@@ -29,7 +29,7 @@ from starlette.middleware.sessions import SessionMiddleware  # noqa: E402
 
 from app import auth, authz  # noqa: E402
 from app.botapi import BotAPIClient, BotAPIError  # noqa: E402
-from app.notes import note_origin  # noqa: E402
+from app.notes import channel_groups, note_origin  # noqa: E402
 
 logger = logging.getLogger("kurisu-web")
 
@@ -147,6 +147,7 @@ templates.env.filters["human_duration"] = _human_duration
 templates.env.filters["usd"] = _usd
 templates.env.filters["compact"] = _compact
 templates.env.filters["note_origin"] = note_origin
+templates.env.filters["channel_groups"] = channel_groups
 
 _ERROR_TEXT = {
     403: ("You don't have access to this server",
@@ -826,6 +827,22 @@ async def data_memory_set(request: Request, gid: str):
         lambda api, uid, body: api.memory_set(
             gid, uid, {k: body[k] for k in ("enabled", "listening") if k in body}
         ),
+    )
+
+
+@app.put("/guild/{gid}/data/memory/channels/{cid}")
+async def data_listen_channel_set(request: Request, gid: str, cid: str):
+    # A snowflake as a string (they exceed 2^53); anything else never leaves
+    # this app, as in data_notes_delete.
+    if not cid.isdigit():
+        redirect = _require_access(request, gid)
+        if redirect:
+            return redirect
+        raise HTTPException(status_code=400, detail="bad request")
+    return await _memory_write(
+        request, gid, f"channel={cid}",
+        # Only `excluded` goes on; the bot checks it is a bool.
+        lambda api, uid, body: api.listen_channel_set(gid, uid, cid, body.get("excluded")),
     )
 
 

@@ -31,9 +31,10 @@ enforces itself (see `../Kurisu/API.md`):
   Two more admin pages go through the bot API's enforced **manager** tier, where the bot
   re-checks the signed-in user's Manage Server right (or bot ownership) live on every call:
   **Memory** (`/guild/{id}/memory`) lists the notes Kurisu's chat keeps about the server and
-  its members and lets an admin add, edit and delete them and switch the memory, and her
-  listening in public channels, on or off
-  (`PUT /guild/{id}/data/memory`, `POST`/`DELETE /guild/{id}/data/memory/notes`,
+  its members and lets an admin add, edit and delete them, switch the memory, and her
+  listening in public channels, on or off, and exclude single channels from listening
+  (`PUT /guild/{id}/data/memory`, `PUT /guild/{id}/data/memory/channels/{cid}`,
+  `POST`/`DELETE /guild/{id}/data/memory/notes`,
   `PATCH`/`DELETE /guild/{id}/data/memory/notes/{nid}`, all behind the same
   `X-Requested-With` check as the export start), and **AI usage** (`/guild/{id}/usage`) shows
   what the Claude-backed features used on the server: calls, tokens and an estimated cost per

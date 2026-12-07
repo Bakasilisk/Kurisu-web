@@ -138,6 +138,14 @@ class BotAPIClient:
             "PUT", f"/api/guilds/{gid}/memory", json={**switches, "requested_by": requested_by}
         )
 
+    async def listen_channel_set(self, gid: str, requested_by: str, cid: str, excluded) -> tuple[int, dict]:
+        """Exclude a channel from listening, or include it again. The bot
+        validates `excluded` and answers with the channel's updated entry."""
+        return await self._manager_send(
+            "PUT", f"/api/guilds/{gid}/memory/channels/{cid}",
+            json={"requested_by": requested_by, "excluded": excluded},
+        )
+
     async def note_add(self, gid: str, requested_by: str, text, about) -> tuple[int, dict]:
         return await self._manager_send(
             "POST", f"/api/guilds/{gid}/memory/notes",

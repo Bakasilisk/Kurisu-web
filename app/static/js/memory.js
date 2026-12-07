@@ -9,11 +9,20 @@ function initMemory(gid) {
   if (!root) return;
   const base = `/guild/${gid}/data/memory`;
   const message = document.getElementById("memory-message");
+  // A channel row's outcome shows in the row itself: the page-wide message
+  // sits above the list and can be scrolled out of sight on a long one.
+  const rowMessage = document.createElement("p");
+  rowMessage.className = "form-message";
+  rowMessage.setAttribute("role", "status");
+  rowMessage.hidden = true;
+  let target = message;
 
   function say(text, critical) {
-    message.textContent = text;
-    message.classList.toggle("form-message-critical", !!critical);
-    message.hidden = !text;
+    // One message at a time: whichever isn't speaking now goes quiet.
+    for (const el of [message, rowMessage]) if (el !== target) el.hidden = true;
+    target.textContent = text;
+    target.classList.toggle("form-message-critical", !!critical);
+    target.hidden = !text;
   }
 
   // -> {status, data}, or null after showing why the request got nowhere.
@@ -58,6 +67,7 @@ function initMemory(gid) {
     if (!text && result.data.error === "unknown note") text = "That note no longer exists — reload the page.";
     if (!text && result.data.error === "empty text") text = "That note is empty.";
     if (!text && result.data.error === "invalid about") text = "That isn't a user ID.";
+    if (!text && result.data.error === "unknown channel") text = "That channel is no longer in the list — reload the page.";
     say(text || "That didn't work. Nothing was changed.", true);
     return false;
   }
@@ -93,11 +103,25 @@ function initMemory(gid) {
     document.getElementById(`${prefix}-hint`).textContent = hint;
   }
 
+  // The channel list (if the bot sends one) is dimmed while she listens
+  // nowhere, but stays usable: exclusions can be set up beforehand.
+  const channels = document.getElementById("listen-channels");
+  const channelsHint = document.getElementById("channels-hint");
+
   function drawSwitches() {
     drawRow("memory", "memory", state.enabled, MEMORY_LOOK[state.enabled ? "on" : "off"]);
-    if (!listenToggle) return;
-    const mode = !state.listening ? "off" : state.enabled ? "on" : "paused";
-    drawRow("listen", "listening", state.listening, LISTEN_LOOK[mode]);
+    if (listenToggle) {
+      const mode = !state.listening ? "off" : state.enabled ? "on" : "paused";
+      drawRow("listen", "listening", state.listening, LISTEN_LOOK[mode]);
+    }
+    if (channels) {
+      const off = !state.enabled ? "Memory" : state.listening === false ? "Listening" : null;
+      channels.classList.toggle("is-paused", !!off);
+      channelsHint.textContent = off
+        ? `${off} is off, so she isn't listening anywhere right now. Exclusions set here apply once it's back on.`
+        : "";
+      channelsHint.hidden = !off;
+    }
   }
   drawSwitches();
 
@@ -216,11 +240,60 @@ function initMemory(gid) {
     });
   }
 
+  // --- Listening channels ----------------------------------------------------
+  // A row is redrawn from the bot's answer. An exclusion whose channel is gone
+  // or no longer public comes back as excluded: false, eligible: false once
+  // removed; there is nothing left to show for it then.
+  function drawChannel(row, entry) {
+    if (!entry.eligible && !entry.excluded) {
+      const group = row.closest(".channel-group");
+      row.remove();
+      if (group && !group.querySelector(".channel-item")) group.remove();
+      return;
+    }
+    row.dataset.excluded = entry.excluded ? "true" : "false";
+    const badge = row.querySelector(".badge");
+    badge.textContent = entry.excluded ? "Excluded" : "Listening";
+    badge.className = `badge ${entry.excluded ? "badge-neutral" : "badge-good"}`;
+    if (!row.hasAttribute("data-orphan")) {
+      row.querySelector("[data-channel-toggle]").textContent = entry.excluded ? "Include" : "Exclude";
+    }
+  }
+
+  async function toggleChannel(button, row) {
+    const exclude = row.dataset.excluded !== "true";
+    row.append(rowMessage);
+    target = rowMessage;
+    try {
+      say("");
+      button.disabled = true;
+      const result = await send("PUT", `${base}/channels/${row.dataset.channel}`, { excluded: exclude });
+      button.disabled = false;
+      if (!succeeded(result)) return;
+      const entry = result.data;
+      const label = entry.name ? `#${entry.name}` : "the deleted channel";
+      drawChannel(row, entry);
+      if (!entry.eligible && !entry.excluded) {
+        // The row (and the message in it) is gone: say it at the top.
+        target = message;
+        say(`Removed the exclusion of ${label}.`);
+      } else {
+        say(entry.excluded ? `She no longer listens in ${label}.` : `She listens in ${label} again.`);
+      }
+    } finally {
+      // Everything else on the page keeps speaking at the top.
+      target = message;
+    }
+  }
+
   root.addEventListener("click", async (evt) => {
     const button = evt.target.closest("button");
     if (!button) return;
     const item = button.closest(".note-item");
-    if (button.hasAttribute("data-edit") && item) {
+    const channelRow = button.closest(".channel-item");
+    if (button.hasAttribute("data-channel-toggle") && channelRow) {
+      toggleChannel(button, channelRow);
+    } else if (button.hasAttribute("data-edit") && item) {
       startEdit(item);
     } else if (button.hasAttribute("data-delete") && item) {
       if (!armed(button, "Really delete?")) return;
@@ -260,7 +333,7 @@ function initMemory(gid) {
   if (search) {
     search.addEventListener("input", () => {
       const needle = search.value.trim().toLowerCase();
-      root.querySelectorAll(".note-group").forEach((group) => {
+      root.querySelectorAll(".note-group:not(.channel-group)").forEach((group) => {
         // Only what the placeholder promises: the subject's name, the note's
         // text and its number. Not the buttons, dates or counts around them.
         const name = (group.dataset.name || "").toLowerCase();

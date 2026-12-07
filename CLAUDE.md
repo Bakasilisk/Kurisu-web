@@ -100,7 +100,17 @@ Jinja autoescape or `textContent`, and neither app logs it — ids only. Adds
 and every delete reload the page (the server groups, orders and counts the
 list); an edit and the two switches (memory, listening) update in place.
 The listening switch is rendered only when the bot's answer carries
-`listening`, so an older bot shows the page without it. The template only
+`listening`, so an older bot shows the page without it. The same goes for the
+per-channel list below the switches: it exists only when the answer carries
+`channels` (every channel she could listen in, in server order, plus
+exclusions whose channel was deleted or stopped qualifying, `eligible:
+false`). `app/notes.py` `channel_groups` (a template filter) groups it by
+category and puts those orphans last, where they only offer "Remove
+exclusion"; a row is redrawn in place from the bot's answer to
+`PUT …/memory/channels/{cid}` (only `excluded` is forwarded), and an orphan
+that comes back un-excluded is removed from the page. `drawSwitches()` also
+dims that list, with a hint, while memory or listening is off — dimmed, not
+disabled, so exclusions can be set up beforehand. The template only
 emits each switch's `data-enabled`; `drawSwitches()` in `memory.js` writes
 badge, label and hint at load and after every change ("Paused" = listening
 on, memory off). A note's caption ("Kurisu, overheard in #x, from a message
@@ -110,8 +120,12 @@ as a filter, the edit route adds it to the bot's answer as `origin`, and
 buttons arm on the first click instead of opening a browser dialog.
 
 The preview's fetch stub answers non-GET requests with canned success, so the
-page's reactions can be looked at there; nothing is stored. `memory_empty` and
-`usage_outdated` are the variants worth a look besides the defaults.
+page's reactions can be looked at there; nothing is stored. `memory_empty` (also
+the bot-without-`channels` case: no channel list), `memory_listening_off`
+(the dimmed channel list) and `usage_outdated` are the variants worth a look
+besides the defaults. The note filter skips the channel groups
+(`.note-group:not(.channel-group)`); channel rows are `.channel-item`, not
+`.note-item`, so the note handlers never see them.
 
 The usage page's period select reloads the page (`?period=`), because the
 tiles and table are server-rendered for the same period; its chart is still

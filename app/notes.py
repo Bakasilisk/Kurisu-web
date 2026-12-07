@@ -18,3 +18,23 @@ def note_origin(note: dict) -> str:
         text = f"Kurisu, from a message by {by}"
     ts = note.get("ts")
     return f"{text} · {ts[:10]}" if isinstance(ts, str) and ts else text
+
+
+def channel_groups(channels: list[dict]) -> list[dict]:
+    """The listening channel list, as the memory page shows it: runs of
+    channels sharing a category, in the server's order (the bot sends them
+    that way), then one group with the exclusions whose channel is deleted
+    or no longer public (`eligible: false`, `orphan: True` on the group)."""
+    groups: list[dict] = []
+    orphans = []
+    for ch in channels or []:
+        if not ch.get("eligible", True):
+            orphans.append(ch)
+            continue
+        category = ch.get("category")
+        if not groups or groups[-1]["category"] != category:
+            groups.append({"category": category, "orphan": False, "channels": []})
+        groups[-1]["channels"].append(ch)
+    if orphans:
+        groups.append({"category": None, "orphan": True, "channels": orphans})
+    return groups

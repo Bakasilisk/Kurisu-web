@@ -38,7 +38,7 @@ except ImportError:  # pragma: no cover
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
-from app.notes import note_origin  # noqa: E402  (needs no .env, unlike app.main)
+from app.notes import channel_groups, note_origin  # noqa: E402  (needs no .env, unlike app.main)
 TEMPLATES = os.path.join(REPO, "app", "templates")
 STATIC = os.path.join(REPO, "app", "static")
 OUT = os.path.join(REPO, ".preview")
@@ -263,7 +263,23 @@ def memory(empty: bool = False) -> tuple[Ctx, list]:
             groups.append(seen[key])
         seen[key].notes.append(n)
     groups.sort(key=lambda g: (g.about is not None, (g.about.name if g.about else "").casefold()))
-    return c(enabled=True, listening=True, note_limit=200, notes=notes), groups
+    # Server order: uncategorised first, then by category; one exclusion
+    # whose channel is gone, one whose channel turned age-restricted.
+    def chan(cid, name, category, excluded=False, eligible=True):
+        return c(id=f"9000000000000000{cid:02d}", name=name, category=category,
+                 excluded=excluded, eligible=eligible)
+    channels = [
+        chan(1, "rules-and-announcements", None),
+        chan(8, "general", "Lab"),
+        chan(7, "lab-notes", "Lab"),
+        chan(9, "future-gadget-proposals-and-other-very-long-channel-names", "Lab"),
+        chan(10, "bot-commands", "Lab", excluded=True),
+        chan(11, "ibn-5100-hunt", "Expeditions"),
+        chan(12, "akihabara-meetups", "Expeditions"),
+        chan(13, None, None, excluded=True, eligible=False),
+        chan(14, "divergence-meter-gossip", "Expeditions", excluded=True, eligible=False),
+    ]
+    return c(enabled=True, listening=True, note_limit=200, notes=notes, channels=channels), groups
 
 
 def pages() -> dict[str, dict]:
@@ -381,6 +397,11 @@ def pages() -> dict[str, dict]:
         # Memory switched off and nothing stored: no filter, no danger zone.
         "memory_empty.html": ("memory.html", shell(nav_active="memory", state="ok", memory=mem_empty,
                                                    groups=[], people=[])),
+        # Listening switched off: the channel list is dimmed, with a hint.
+        # (memory_empty is also the bot-without-channels case: no list at all.)
+        "memory_listening_off.html": ("memory.html", shell(
+            nav_active="memory", state="ok", memory=Ctx(mem, listening=False), groups=mem_groups,
+            people=[user(i + 1, n) for i, n in enumerate(sorted(NAMES))])),
         "usage.html": shell(nav_active="usage", state="ok", period="month", usage=usage()),
         # What the page shows while the bot is older than this app.
         "usage_outdated.html": ("usage.html", shell(nav_active="usage", state="outdated", period="month", usage=None)),
@@ -506,6 +527,14 @@ FETCH_STUB = r"""
       let body;
       if (method === "DELETE") {
         body = {deleted: 1};
+      } else if (method === "PUT" && String(url).includes("/memory/channels/")) {
+        // Like the bot: the channel's updated entry, read back off its row.
+        const cid = String(url).split("/").pop();
+        const row = document.querySelector(`[data-channel="${cid}"]`);
+        const orphan = row.hasAttribute("data-orphan");
+        const named = row.querySelector(".channel-name").firstChild.textContent.trim();
+        body = {id: cid, name: named === "Deleted channel" ? null : named.replace(/^#/, ""),
+                category: null, excluded: sent.excluded, eligible: !orphan};
       } else if (method === "PUT") {
         // Like the bot: both switches as they are after the change.
         window.__switches = window.__switches
@@ -612,7 +641,7 @@ def screenshot(chrome: str) -> None:
     # the export card (done / running) get looked at, not just the default.
     # health_degraded likewise: one failed cog, no start time, no heartbeat.
     for page in ["dashboard", "channel", "leaderboards", "me", "member", "moderation",
-                 "moderation_export_running", "memory", "memory_empty", "usage", "usage_outdated",
+                 "moderation_export_running", "memory", "memory_empty", "memory_listening_off", "usage", "usage_outdated",
                  "health", "health_degraded", "picker", "login"]:
         for theme in THEMES:
             for label, width, height in VIEWPORTS:
@@ -651,6 +680,7 @@ def main() -> int:
     env.filters["usd"] = _usd
     env.filters["compact"] = _compact
     env.filters["note_origin"] = note_origin
+    env.filters["channel_groups"] = channel_groups
     written = render(env)
     write_index(written)
     print(f"rendered {len(written)} files to {os.path.relpath(OUT, REPO)}/")

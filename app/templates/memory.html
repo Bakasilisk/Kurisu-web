@@ -17,7 +17,8 @@
 {% if can_listen %}
 <p class="empty">
   Listening only happens while memory is on, never in private or age-restricted channels. A member
-  opts out with <code>/mynotes optout</code>; a channel is excluded with
+  opts out with <code>/mynotes optout</code>; a channel is excluded
+  {%- if memory.channels is defined %} in the list below, or{% endif %} with
   <code>/memory listen exclude</code>.
 </p>
 {% endif %}
@@ -38,6 +39,40 @@
   </div>
   {% endif %}
   <p id="memory-message" class="form-message" role="status" hidden></p>
+
+  {% if memory.channels is defined %}
+  {# memory.js dims the list and fills the hint while memory or listening is
+     off (drawSwitches), and updates a row in place after a change. #}
+  <div id="listen-channels" class="channel-section">
+    <h2>Channels she listens in</h2>
+    <p class="caption" id="channels-hint" hidden></p>
+    {% if not memory.channels %}
+    <p class="empty">No channel qualifies: she only listens where everyone can read along.</p>
+    {% endif %}
+    {% for g in memory.channels | channel_groups %}
+    <section class="note-group channel-group">
+      <div class="note-group-head">
+        <h3>{% if g.orphan %}No longer listed{% elif g.category %}{{ g.category }}{% else %}No category{% endif %}</h3>
+      </div>
+      <ul class="note-list">
+        {% for ch in g.channels %}
+        <li class="channel-item" data-channel="{{ ch.id }}" data-excluded="{{ 'true' if ch.excluded else 'false' }}"{% if g.orphan %} data-orphan{% endif %}>
+          <span class="channel-name">
+            {% if ch.name %}#{{ ch.name }}{% else %}Deleted channel{% endif %}
+            {% if g.orphan and ch.name %}<span class="caption">No longer public</span>{% endif %}
+          </span>
+          {% if ch.excluded %}<span class="badge badge-neutral">Excluded</span>
+          {% else %}<span class="badge badge-good">Listening</span>{% endif %}
+          <button type="button" class="button button-quiet button-sm" data-channel-toggle>
+            {%- if g.orphan %}Remove exclusion{% elif ch.excluded %}Include{% else %}Exclude{% endif -%}
+          </button>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endfor %}
+  </div>
+  {% endif %}
 
   <form id="note-add" class="note-form">
     <h2>Add a note</h2>
@@ -121,7 +156,7 @@
 {% endblock %}
 {% block scripts %}
 {% if state == "ok" %}
-<script src="/static/js/memory.js?v=6"></script>
+<script src="/static/js/memory.js?v=7"></script>
 <script>initMemory("{{ guild.id }}");</script>
 {% endif %}
 {% endblock %}
