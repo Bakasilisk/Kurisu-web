@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import http.server
+import json
 import os
 import shutil
 import socketserver
@@ -36,6 +37,8 @@ except ImportError:  # pragma: no cover
     sys.exit("jinja2 missing — run: .venv/bin/python scripts/preview.py")
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
+from app.notes import note_origin  # noqa: E402  (needs no .env, unlike app.main)
 TEMPLATES = os.path.join(REPO, "app", "templates")
 STATIC = os.path.join(REPO, "app", "static")
 OUT = os.path.join(REPO, ".preview")
@@ -234,10 +237,11 @@ def usage(all_servers: bool = False) -> Ctx:
 def memory(empty: bool = False) -> tuple[Ctx, list]:
     """/memory fixture plus the page's grouping (mirrors app.main._note_groups)."""
     if empty:
-        return c(enabled=False, note_limit=200, notes=[]), []
+        return c(enabled=False, listening=True, note_limit=200, notes=[]), []
 
-    def note(nid, text, about, by, source, day):
-        return c(id=nid, text=text, about=about, by=by, source=source, ts=f"2026-10-{day:02d}T18:02:11+00:00")
+    def note(nid, text, about, by, source, day, channel=None):
+        return c(id=nid, text=text, about=about, by=by, source=source, channel=channel,
+                 ts=f"2026-10-{day:02d}T18:02:11+00:00")
     okabe, mayuri, daru = user(1, NAMES[0]), user(3, NAMES[2]), user(4, NAMES[3])
     gone = c(id="900000000000000042", name="Unknown", avatar=None)
     notes = [
@@ -245,8 +249,10 @@ def memory(empty: bool = False) -> tuple[Ctx, list]:
         note(17, "The lab meets in #lab-notes before every experiment.", None, mayuri, "auto", 6),
         note(20, "Calls himself Hououin Kyouma and wants to be addressed that way. " + "Insists on it at length. " * 5, okabe, okabe, "auto", 8),
         note(12, "Only drinks Dr Pepper, the intellectual's beverage.", okabe, okabe, "auto", 2),
-        note(19, "Sews cosplay outfits and says tutturu as a greeting.", mayuri, mayuri, "auto", 7),
-        note(15, "Prefers to be called a super hacker, not a hacker.", daru, okabe, "mod", 4),
+        note(19, "Sews cosplay outfits and says tutturu as a greeting.", mayuri, mayuri, "listen", 7,
+             c(id="900000000000000007", name="lab-notes")),
+        note(15, "Prefers to be called a super hacker, not a hacker.", daru, okabe, "mod", 4,
+             c(id="900000000000000008", name="general")),
         note(8, "Was building a model rocket in spring.", gone, gone, "auto", 1),
     ]
     groups, seen = [], {}
@@ -257,7 +263,7 @@ def memory(empty: bool = False) -> tuple[Ctx, list]:
             groups.append(seen[key])
         seen[key].notes.append(n)
     groups.sort(key=lambda g: (g.about is not None, (g.about.name if g.about else "").casefold()))
-    return c(enabled=True, note_limit=200, notes=notes), groups
+    return c(enabled=True, listening=True, note_limit=200, notes=notes), groups
 
 
 def pages() -> dict[str, dict]:
@@ -490,15 +496,26 @@ FETCH_STUB = r"""
     }
   };
   const jsonHeaders = {get: () => "application/json"};
+  const editOrigins = __EDIT_ORIGINS__;
   window.fetch = (url, init) => {
     // memory.js's changes: nothing is stored here, the stub just answers the
     // way the bot would so the page's own reactions can be looked at.
     const method = (init && init.method) || "GET";
     if (method !== "GET") {
       const sent = init.body ? JSON.parse(init.body) : {};
-      const body = method === "DELETE" ? {deleted: 1}
-        : method === "PUT" ? {enabled: sent.enabled}
-        : {id: 99, text: sent.text, by: {id: "1", name: names[0]}, source: "mod", ts: new Date().toISOString()};
+      let body;
+      if (method === "DELETE") {
+        body = {deleted: 1};
+      } else if (method === "PUT") {
+        // Like the bot: both switches as they are after the change.
+        window.__switches = window.__switches
+          || {enabled: document.getElementById("memory-toggle").dataset.enabled === "true", listening: true};
+        body = Object.assign(window.__switches, sent);
+      } else {
+        // An edit: the caption comes from app.notes.note_origin, as on the site.
+        const id = String(url).split("/").pop();
+        body = {id: 99, text: sent.text, source: "mod", origin: editOrigins[id] || editOrigins[""]};
+      }
       return Promise.resolve({ok: true, status: method === "POST" ? 201 : 200, redirected: false,
                               headers: jsonHeaders, json: () => Promise.resolve(body)});
     }
@@ -524,6 +541,11 @@ def render(env: Environment) -> list[str]:
     OS setting — and it exercises the same attribute the toggle writes."""
     written = []
     stub = FETCH_STUB.replace("__NAMES__", str(NAMES).replace("'", '"'))
+    # What each fixture note's caption becomes once the signed-in mod edits it.
+    editor = user(1, NAMES[0])
+    edited = {str(n.id): note_origin({**n, "source": "mod", "by": editor}) for n in memory()[0].notes}
+    edited[""] = note_origin({"source": "mod", "by": editor})
+    stub = stub.replace("__EDIT_ORIGINS__", json.dumps(edited))
 
     for out_name, spec in pages().items():
         template_name, ctx = spec if isinstance(spec, tuple) else (out_name, spec)
@@ -628,6 +650,7 @@ def main() -> int:
     env.filters["human_duration"] = _human_duration
     env.filters["usd"] = _usd
     env.filters["compact"] = _compact
+    env.filters["note_origin"] = note_origin
     written = render(env)
     write_index(written)
     print(f"rendered {len(written)} files to {os.path.relpath(OUT, REPO)}/")

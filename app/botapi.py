@@ -132,9 +132,10 @@ class BotAPIClient:
     async def memory(self, gid: str, requested_by: str) -> dict:
         return await self._manager_get(f"/api/guilds/{gid}/memory", {"requested_by": requested_by})
 
-    async def memory_set(self, gid: str, requested_by: str, enabled) -> tuple[int, dict]:
+    async def memory_set(self, gid: str, requested_by: str, switches: dict) -> tuple[int, dict]:
+        """`switches` holds `enabled` and/or `listening`; the bot validates."""
         return await self._manager_send(
-            "PUT", f"/api/guilds/{gid}/memory", json={"requested_by": requested_by, "enabled": enabled}
+            "PUT", f"/api/guilds/{gid}/memory", json={**switches, "requested_by": requested_by}
         )
 
     async def note_add(self, gid: str, requested_by: str, text, about) -> tuple[int, dict]:

@@ -1622,6 +1622,9 @@ textarea.field {
 .memory-bar .caption {
   margin: 0;
 }
+.memory-bar + .memory-bar {
+  margin-top: var(--space-2);
+}
 .note-form {
   display: flex;
   flex-direction: column;

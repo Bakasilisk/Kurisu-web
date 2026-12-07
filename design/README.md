@@ -22,12 +22,12 @@ the app — it's source material that gets translated into
 
 Files stay here after translation so there's a trail back to the original.
 
-## Claude Design projects
+## The design system in Claude
 
-If the source is a `claude.ai/design` project, I can pull component files
-directly with the DesignSync tool instead of you exporting by hand — just name
-the component. Local files in `components/` can also be pushed up to a design
-system project the same way.
+Standalone Claude Design (`claude.ai/design`) has closed; the Kurisu-web
+design system now lives as a Design System artifact in Claude (id in the
+repo's `CLAUDE.md`). I can read its files and push changed local ones from
+`published/` there with the artifact tools — just name what changed.
 
 ## Conventions
 

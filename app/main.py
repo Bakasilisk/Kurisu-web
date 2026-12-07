@@ -29,6 +29,7 @@ from starlette.middleware.sessions import SessionMiddleware  # noqa: E402
 
 from app import auth, authz  # noqa: E402
 from app.botapi import BotAPIClient, BotAPIError  # noqa: E402
+from app.notes import note_origin  # noqa: E402
 
 logger = logging.getLogger("kurisu-web")
 
@@ -145,6 +146,7 @@ templates.env.filters["human_bytes"] = _human_bytes
 templates.env.filters["human_duration"] = _human_duration
 templates.env.filters["usd"] = _usd
 templates.env.filters["compact"] = _compact
+templates.env.filters["note_origin"] = note_origin
 
 _ERROR_TEXT = {
     403: ("You don't have access to this server",
@@ -820,7 +822,10 @@ async def _memory_write(request: Request, gid: str, action: str, call):
 async def data_memory_set(request: Request, gid: str):
     return await _memory_write(
         request, gid, "toggle",
-        lambda api, uid, body: api.memory_set(gid, uid, body.get("enabled")),
+        # Only the two known switches go on; requested_by is never the body's.
+        lambda api, uid, body: api.memory_set(
+            gid, uid, {k: body[k] for k in ("enabled", "listening") if k in body}
+        ),
     )
 
 
@@ -834,10 +839,14 @@ async def data_note_add(request: Request, gid: str):
 
 @app.patch("/guild/{gid}/data/memory/notes/{nid}")
 async def data_note_edit(request: Request, gid: str, nid: int):
-    return await _memory_write(
-        request, gid, f"edit note={nid}",
-        lambda api, uid, body: api.note_edit(gid, uid, nid, body.get("text")),
-    )
+    async def edit(api, uid, body):
+        status, payload = await api.note_edit(gid, uid, nid, body.get("text"))
+        if status == 200 and isinstance(payload, dict):
+            # The caption the page shows under the note, worded in one place.
+            payload = {**payload, "origin": note_origin(payload)}
+        return status, payload
+
+    return await _memory_write(request, gid, f"edit note={nid}", edit)
 
 
 @app.delete("/guild/{gid}/data/memory/notes/{nid}")

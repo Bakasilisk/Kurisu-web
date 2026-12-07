@@ -63,23 +63,63 @@ function initMemory(gid) {
   }
 
   // --- On / off ---------------------------------------------------------
-  const toggle = document.getElementById("memory-toggle");
-  toggle.addEventListener("click", async () => {
-    const enable = toggle.dataset.enabled !== "true";
-    toggle.disabled = true;
-    const result = await send("PUT", base, { enabled: enable });
-    toggle.disabled = false;
-    if (!succeeded(result)) return;
-    toggle.dataset.enabled = String(enable);
-    toggle.textContent = enable ? "Turn memory off" : "Turn memory on";
-    const badge = document.getElementById("memory-state");
-    badge.textContent = enable ? "On" : "Off";
-    badge.className = `badge ${enable ? "badge-good" : "badge-neutral"}`;
-    document.getElementById("memory-hint").textContent = enable
-      ? "She reads her notes and takes new ones."
-      : "She neither reads nor takes notes. The existing ones are kept.";
-    say(enable ? "Memory is on." : "Memory is off.");
-  });
+  // Two switches: memory itself, and (if the bot has it) listening in public
+  // channels. Both rows are drawn from one state, because listening only
+  // runs while memory is on, and after a change the bot's answer carries
+  // both values as they now are.
+  const memoryToggle = document.getElementById("memory-toggle");
+  const listenToggle = document.getElementById("listen-toggle");
+  const state = {
+    enabled: memoryToggle.dataset.enabled === "true",
+    listening: listenToggle ? listenToggle.dataset.enabled === "true" : null,
+  };
+
+  // [badge, badge class, hint] per state of a row.
+  const MEMORY_LOOK = {
+    on: ["On", "badge-good", "She reads her notes and takes new ones."],
+    off: ["Off", "badge-neutral", "She neither reads nor takes notes. The existing ones are kept."],
+  };
+  const LISTEN_LOOK = {
+    on: ["On", "badge-good", "Every few hours she reads the active public channels and may note something."],
+    off: ["Off", "badge-neutral", "She only takes notes when someone talks to her."],
+    paused: ["Paused", "badge-neutral", "Paused while memory is off."],
+  };
+
+  function drawRow(prefix, label, on, [badgeText, badgeClass, hint]) {
+    document.getElementById(`${prefix}-toggle`).textContent = `Turn ${label} ${on ? "off" : "on"}`;
+    const badge = document.getElementById(`${prefix}-state`);
+    badge.textContent = badgeText;
+    badge.className = `badge ${badgeClass}`;
+    document.getElementById(`${prefix}-hint`).textContent = hint;
+  }
+
+  function drawSwitches() {
+    drawRow("memory", "memory", state.enabled, MEMORY_LOOK[state.enabled ? "on" : "off"]);
+    if (!listenToggle) return;
+    const mode = !state.listening ? "off" : state.enabled ? "on" : "paused";
+    drawRow("listen", "listening", state.listening, LISTEN_LOOK[mode]);
+  }
+  drawSwitches();
+
+  function wireSwitch(toggle, key, label) {
+    if (!toggle) return;
+    toggle.addEventListener("click", async () => {
+      const enable = !state[key];
+      toggle.disabled = true;
+      const result = await send("PUT", base, { [key]: enable });
+      toggle.disabled = false;
+      if (!succeeded(result)) return;
+      state[key] = enable;
+      // What the bot says wins; an older bot answers with less.
+      for (const k of ["enabled", "listening"]) {
+        if (typeof result.data[k] === "boolean" && state[k] !== null) state[k] = result.data[k];
+      }
+      drawSwitches();
+      say(`${label} is ${state[key] ? "on" : "off"}.`);
+    });
+  }
+  wireSwitch(memoryToggle, "enabled", "Memory");
+  wireSwitch(listenToggle, "listening", "Listening");
 
   // --- Add ----------------------------------------------------------------
   const form = document.getElementById("note-add");
@@ -168,8 +208,8 @@ function initMemory(gid) {
       if (!succeeded(result)) return;
       shown.textContent = result.data.text;
       const origin = item.querySelector(".note-origin");
-      if (origin && result.data.by) {
-        origin.textContent = `Entered by ${result.data.by.name} · ${String(result.data.ts).slice(0, 10)}`;
+      if (origin && result.data.origin) {
+        origin.textContent = result.data.origin;
       }
       close();
       say(`Note #${item.dataset.id} updated.`);

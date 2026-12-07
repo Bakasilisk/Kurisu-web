@@ -98,7 +98,15 @@ go through `_memory_write` in `main.py`: admin session, the same
 bot status and JSON passed through. Note text reaches the page only through
 Jinja autoescape or `textContent`, and neither app logs it — ids only. Adds
 and every delete reload the page (the server groups, orders and counts the
-list); an edit and the on/off switch update in place. Destructive
+list); an edit and the two switches (memory, listening) update in place.
+The listening switch is rendered only when the bot's answer carries
+`listening`, so an older bot shows the page without it. The template only
+emits each switch's `data-enabled`; `drawSwitches()` in `memory.js` writes
+badge, label and hint at load and after every change ("Paused" = listening
+on, memory off). A note's caption ("Kurisu, overheard in #x, from a message
+by …") is worded once, in `app/notes.py` `note_origin`: the template uses it
+as a filter, the edit route adds it to the bot's answer as `origin`, and
+`scripts/preview.py` imports it (the module needs no `.env`). Destructive
 buttons arm on the first click instead of opening a browser dialog.
 
 The preview's fetch stub answers non-GET requests with canned success, so the
@@ -121,10 +129,15 @@ loaded through the page's one `runBoxes` call.
   exports and "make it look like this" references get dropped there for
   translation into `app/static/css/style.css` and `app/templates/`. Files stay
   after translation so there's a trail back to the original.
-- `design/published/` mirrors the **Kurisu-web** Claude Design project
-  (`eab088ba-ab1a-4db0-82a5-ca302d54249d`), pushed with `DesignSync`. It is
-  published *from* this repo, not authored there — correct the local files
-  first, then upload.
+- `design/published/` mirrors the **Kurisu-web** design system, which moved
+  from standalone Claude Design (project `eab088ba-…`, no longer writable
+  with `DesignSync`) to a Design System artifact in Claude
+  (`271239d9-5c9c-4152-b156-16f74c632cf0`). Its files sit under `project/`
+  with the same names (`project/styles.css`, `project/components/*.html`,
+  `project/foundations/*.html`); push changed ones with the artifact tools
+  (`list_files`, then `publish_files` in patch mode, updating `lastChange`
+  in `project/design-system.json`). It is published *from* this repo, not
+  authored there — correct the local files first, then upload.
 
 ### The mirror invariant
 

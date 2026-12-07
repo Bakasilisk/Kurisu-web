@@ -13,13 +13,30 @@
   herself. A change here applies to conversations started afterwards. Members can see and delete
   the notes about themselves with <code>/mynotes</code> in Discord.
 </p>
+{% set can_listen = memory.listening is defined and memory.listening is not none %}
+{% if can_listen %}
+<p class="empty">
+  Listening only happens while memory is on, never in private or age-restricted channels. A member
+  opts out with <code>/mynotes optout</code>; a channel is excluded with
+  <code>/memory listen exclude</code>.
+</p>
+{% endif %}
 
 <section class="section" id="memory" data-limit="{{ memory.note_limit }}">
+  {# memory.js fills in badge, label and hint (drawSwitches), at load and
+     after every change, so the wording exists once. #}
   <div class="memory-bar">
-    <span id="memory-state" class="badge {{ 'badge-good' if memory.enabled else 'badge-neutral' }}">{{ "On" if memory.enabled else "Off" }}</span>
-    <button type="button" class="button button-quiet" id="memory-toggle" data-enabled="{{ 'true' if memory.enabled else 'false' }}">{{ "Turn memory off" if memory.enabled else "Turn memory on" }}</button>
-    <span class="caption" id="memory-hint">{{ "She reads her notes and takes new ones." if memory.enabled else "She neither reads nor takes notes. The existing ones are kept." }}</span>
+    <span id="memory-state" class="badge"></span>
+    <button type="button" class="button button-quiet" id="memory-toggle" data-enabled="{{ 'true' if memory.enabled else 'false' }}"></button>
+    <span class="caption" id="memory-hint"></span>
   </div>
+  {% if can_listen %}
+  <div class="memory-bar">
+    <span id="listen-state" class="badge"></span>
+    <button type="button" class="button button-quiet" id="listen-toggle" data-enabled="{{ 'true' if memory.listening else 'false' }}"></button>
+    <span class="caption" id="listen-hint"></span>
+  </div>
+  {% endif %}
   <p id="memory-message" class="form-message" role="status" hidden></p>
 
   <form id="note-add" class="note-form">
@@ -75,7 +92,7 @@
         <span class="note-id">#{{ n.id }}</span>
         <div class="note-body">
           <p class="note-text">{{ n.text }}</p>
-          <p class="caption note-origin">{% if n.source == "mod" %}Entered by {{ n.by.name }}{% else %}Kurisu, from a message by {{ n.by.name }}{% endif %} · {{ n.ts[:10] }}</p>
+          <p class="caption note-origin">{{ n | note_origin }}</p>
         </div>
         <div class="note-actions">
           <button type="button" class="button button-quiet button-sm" data-edit>Edit</button>
@@ -104,7 +121,7 @@
 {% endblock %}
 {% block scripts %}
 {% if state == "ok" %}
-<script src="/static/js/memory.js?v=1"></script>
+<script src="/static/js/memory.js?v=6"></script>
 <script>initMemory("{{ guild.id }}");</script>
 {% endif %}
 {% endblock %}
