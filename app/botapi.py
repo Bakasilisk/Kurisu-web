@@ -168,6 +168,31 @@ class BotAPIClient:
             f"/api/guilds/{gid}/memory/listen/report", {"requested_by": requested_by, "days": days}
         )
 
+    async def tidy(self, gid: str, requested_by: str) -> dict:
+        """Suggestions for tidying up the notes: the bot's rules, computed on
+        every read, and those of the last review by Claude, plus whether a
+        review is running and how long until one may start again.
+        "outdated" from a bot without it."""
+        return await self._manager_get(f"/api/guilds/{gid}/memory/tidy", {"requested_by": requested_by})
+
+    async def tidy_start(self, gid: str, requested_by: str) -> tuple[int, dict]:
+        """Start a review by Claude. The bot answers 202 and runs it in the
+        background (up to a few minutes); a 409 carries why not (`busy`,
+        `early` with `retry_after`, `empty`, `unavailable`) and is passed
+        through."""
+        return await self._manager_send(
+            "POST", f"/api/guilds/{gid}/memory/tidy", json={"requested_by": requested_by}
+        )
+
+    async def tidy_action(self, gid: str, requested_by: str, key: str, action) -> tuple[int, dict]:
+        """Apply or dismiss one suggestion. The bot validates `action`; its
+        404 (`unknown suggestion`) and 409 (`stale`: a note it names changed
+        since) are passed through."""
+        return await self._manager_send(
+            "POST", f"/api/guilds/{gid}/memory/tidy/{key}",
+            json={"requested_by": requested_by, "action": action},
+        )
+
     async def note_add(self, gid: str, requested_by: str, text, about) -> tuple[int, dict]:
         return await self._manager_send(
             "POST", f"/api/guilds/{gid}/memory/notes",

@@ -1771,6 +1771,105 @@ textarea.field {
   gap: var(--space-2);
 }
 
+/* "Tidy up": one card per suggestion, on the same surface as .note-form.
+   The notes it acts on sit in a compact .note-list; the text they become is
+   marked with a brand edge, the note that stays with a plain one. */
+.tidy-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-1);
+}
+.tidy-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+.tidy-card-head h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 650;
+  letter-spacing: -.01em;
+  overflow-wrap: anywhere;
+}
+.tidy-card-head h3 a {
+  color: inherit;
+  text-decoration: none;
+}
+.tidy-card-head h3 a:hover {
+  color: var(--accent);
+}
+.tidy-card-head h3 .caption {
+  margin-left: var(--space-2);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.tidy-notes {
+  margin: 0;
+  border-radius: var(--radius-md);
+  box-shadow: none;
+}
+.tidy-notes .note-item {
+  padding: var(--space-2) var(--space-3);
+}
+.tidy-notes .note-id {
+  min-width: 2rem;
+}
+/* Beside its number, as .note-body does it: no line of its own. */
+.tidy-notes .note-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.tidy-result {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--border);
+}
+.tidy-result-new {
+  border-left-color: var(--brand);
+  background: var(--brand-softer);
+}
+.tidy-label {
+  flex: none;
+  font-size: .68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  color: var(--text-muted);
+}
+.tidy-result-new .tidy-label {
+  color: var(--accent);
+}
+.tidy-result .note-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.tidy-reason {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: .9rem;
+  overflow-wrap: anywhere;
+}
+.tidy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.tidy-actions .caption {
+  margin: 0 auto 0 0;
+}
+
 /* =====================================================================
    Media queries
    ===================================================================== */
@@ -1832,7 +1931,14 @@ textarea.field {
     width: 100%;
     justify-content: flex-end;
   }
-  .note-form {
+  .note-form, .tidy-card {
     padding: var(--space-4);
+  }
+  .tidy-result {
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .tidy-result .note-text {
+    flex: none;
   }
 }

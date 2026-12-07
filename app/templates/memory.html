@@ -144,6 +144,59 @@
   </div>
   {% endif %}
 
+  {% if tidy %}
+  {# Suggestions for tidying up the notes, only when the bot has them. Every
+     string is worded in app.notes (tidy_view). memory.js starts a review and
+     polls until it is done, then reloads; Apply reloads, Dismiss removes the
+     card in place. #}
+  <div id="tidy" class="channel-section" data-state="{{ tidy.state }}" data-ready="{{ 'true' if tidy.ready else 'false' }}"
+       data-retry-after="{{ tidy.retry_after }}">
+    <div class="memory-bar tidy-head">
+      <h2>Tidy up</h2>
+      <button type="button" class="button button-quiet button-sm" id="tidy-start"{% if tidy.blocked %} disabled{% endif %}>
+        {%- if tidy.state == "running" %}Reviewing…{% else %}Review notes{% endif -%}
+      </button>
+      {# The cooldown part goes once it has run out (memory.js). #}
+      <span class="caption" id="tidy-status">{{ tidy.status }}
+        {%- if tidy.cooldown %} <span id="tidy-cooldown">{{ tidy.cooldown }}</span>{% endif %}</span>
+    </div>
+    <p class="caption" id="tidy-hint" data-idle="{{ tidy.hint }}" data-running="{{ tidy.running_hint }}">
+      {%- if tidy.state == "running" %}{{ tidy.running_hint }}{% else %}{{ tidy.hint }}{% endif -%}
+    </p>
+    <p class="form-message" id="tidy-message" role="status" hidden></p>
+    <p class="empty" id="tidy-empty"{% if tidy.suggestions %} hidden{% endif %}>{{ tidy.empty }}</p>
+    {% for s in tidy.suggestions %}
+    <article class="tidy-card" data-key="{{ s.key }}" data-armed="{{ s.armed }}">
+      <div class="tidy-card-head">
+        <span class="badge {{ s.badge }}">{{ s.label }}</span>
+        <h3>
+          {% if not s.about %}About the server
+          {% elif not s.about.name %}About Unknown member <span class="caption">ID {{ s.about.id }}</span>
+          {% else %}About <a href="/guild/{{ guild.id }}/member/{{ s.about.id }}">{{ s.about.name }}</a>{% endif %}
+        </h3>
+      </div>
+      <ul class="note-list tidy-notes">
+        {% for n in s.notes %}
+        <li class="note-item"><span class="note-id">#{{ n.id }}</span><p class="note-text">{{ n.text }}</p></li>
+        {% endfor %}
+      </ul>
+      {% if s.result %}
+      <p class="tidy-result{% if s.kind == 'rewrite' %} tidy-result-new{% endif %}">
+        <span class="tidy-label">{{ s.result.label }}</span>
+        <span class="note-text">{{ s.result.text }}</span>
+      </p>
+      {% endif %}
+      {% if s.reason %}<p class="tidy-reason">{{ s.reason }}</p>{% endif %}
+      <div class="tidy-actions">
+        <span class="caption">{{ s.source }}</span>
+        <button type="button" class="button {{ 'button-danger' if s.kind == 'delete' else 'button-quiet' }} button-sm" data-tidy-apply>Apply</button>
+        <button type="button" class="button button-quiet button-sm" data-tidy-dismiss>Dismiss</button>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% endif %}
+
   <form id="note-add" class="note-form">
     <h2>Add a note</h2>
     <div class="note-form-row">
@@ -226,7 +279,7 @@
 {% endblock %}
 {% block scripts %}
 {% if state == "ok" %}
-<script src="/static/js/memory.js?v=10"></script>
+<script src="/static/js/memory.js?v=12"></script>
 <script>initMemory("{{ guild.id }}");</script>
 {% endif %}
 {% endblock %}

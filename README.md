@@ -37,9 +37,13 @@ enforces itself (see `../Kurisu/API.md`):
   minutes; the page polls until it's done and shows the result of the last run), and
   read a listening report for the last 7, 14 or 30 days (runs, lines read, notes kept,
   edited or deleted, estimated cost per day and per kept note, the latest runs;
-  `GET /guild/{id}/data/memory/listen/report?days=`)
+  `GET /guild/{id}/data/memory/listen/report?days=`), and tidy the notes up: the bot
+  suggests merging, rewording or deleting notes, from its own rules (duplicates, members
+  who left) and from a review by Claude that an admin starts with "Review notes"; each
+  suggestion is applied or dismissed one by one, nothing happens by itself
   (`PUT /guild/{id}/data/memory`, `PUT /guild/{id}/data/memory/channels/{cid}`,
-  `POST /guild/{id}/data/memory/listen`, polled through its `GET`,
+  `POST /guild/{id}/data/memory/listen` and `POST /guild/{id}/data/memory/tidy`, each polled
+  through its `GET`, `POST /guild/{id}/data/memory/tidy/{key}` (`action`: `apply` or `dismiss`),
   `POST`/`DELETE /guild/{id}/data/memory/notes`,
   `PATCH`/`DELETE /guild/{id}/data/memory/notes/{nid}`, all behind the same
   `X-Requested-With` check as the export start), and **AI usage** (`/guild/{id}/usage`) shows
@@ -112,10 +116,11 @@ pages render and redirects are constructed correctly.
 .venv/bin/python tests/check_web.py
 ```
 
-An offline check of the memory, AI-usage and listening routes: access tiers, what is passed on
-to the bot, how the page renders with an older bot, and the wording helpers in `app/notes.py`.
-The bot API is a fake and no `.env` is read. It exits 1 and prints `FAIL: …` lines if something
-is off.
+An offline check of the memory, AI-usage, listening and tidy-up routes: access tiers, what is
+passed on to the bot, how the page renders with an older bot, and the wording helpers in
+`app/notes.py`. The bot API is a fake and no `.env` is read. It exits 1 and prints `FAIL: …`
+lines if something is off. GitHub Actions runs it on every push and pull request
+(`.github/workflows/tests.yml`, Python 3.13, `requirements.txt`).
 
 ## Run
 

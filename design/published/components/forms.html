@@ -1,4 +1,4 @@
-<!-- @dsCard group="Components" name="Controls & progress" subtitle="Period selector, text fields, XP progress bar, empty state" viewport="680x620" -->
+<!-- @dsCard group="Components" name="Controls & progress" subtitle="Period selector, text fields, suggestion card, XP progress bar, empty state" viewport="680x620" -->
 <!doctype html>
 <html lang="en">
 <head>
@@ -50,6 +50,26 @@
   </div>
 </div>
 <p class="note">The memory page is the first that takes typed input. One class, <code>.field</code>, for <code>&lt;input&gt;</code>, <code>&lt;textarea&gt;</code> and <code>&lt;select&gt;</code>: <code>--surface-1</code>, a 1px <code>--border</code>, <code>--radius-md</code>, <code>font: inherit</code> at <code>.9rem</code>. Hover turns the border to <code>--brand</code>; focus keeps that border and adds a 3px <code>--brand-soft</code> ring in place of the global outline. Labels (<code>.field-label</code>) stack above their field in <code>--text-secondary</code> at <code>.85rem</code>. A form sits in <code>.note-form</code>, a <code>--surface-1</code> card on <code>--radius-lg</code> with <code>--shadow-1</code>; <code>.note-form-danger</code> tints its border with <code>--critical-text</code> for the one irreversible form. The result of the last change shows in <code>.form-message</code>, tinted green, or red with <code>.form-message-critical</code>.</p>
+
+<div class="demo-head">Suggestion card</div>
+<article class="tidy-card" style="margin-top:0">
+  <div class="tidy-card-head">
+    <span class="badge badge-neutral">Merge</span>
+    <h3>About <a href="#">Makise Kurisu</a></h3>
+  </div>
+  <ul class="note-list tidy-notes">
+    <li class="note-item"><span class="note-id">#12</span><p class="note-text">Favourite drink is Dr Pepper.</p></li>
+    <li class="note-item"><span class="note-id">#31</span><p class="note-text">Switched to green tea.</p></li>
+  </ul>
+  <p class="tidy-result tidy-result-new"><span class="tidy-label">Becomes</span><span class="note-text">Drinks green tea now (used to be Dr Pepper).</span></p>
+  <p class="tidy-reason">Two notes name different drinks; the newer one is the current state.</p>
+  <div class="tidy-actions">
+    <span class="caption">Claude's review</span>
+    <button type="button" class="button button-quiet button-sm">Apply</button>
+    <button type="button" class="button button-quiet button-sm">Dismiss</button>
+  </div>
+</article>
+<p class="note">The memory page's "Tidy up" section shows one card per suggestion, on the same surface as <code>.note-form</code>: <code>--surface-1</code>, a 1px <code>--border</code>, <code>--radius-lg</code> and <code>--shadow-1</code>. A badge names the kind (<code>.badge-neutral</code> for Merge and Reword, <code>.badge-critical</code> for Delete) next to who the notes are about. The notes it acts on sit in a <code>.note-list</code> made compact by <code>.tidy-notes</code>: <code>--radius-md</code>, no shadow, <code>--space-2</code> / <code>--space-3</code> rows. What they become is <code>.tidy-result-new</code>, a 3px <code>--brand</code> edge over <code>--brand-softer</code> with its label in <code>--accent</code>; the note that stays for a duplicate takes the same row with a plain <code>--border</code> edge and no fill. Under 640px the label moves above the text. Apply is <code>.button-danger</code> only when the suggestion is a delete, and it asks again in place whenever applying deletes a note.</p>
 
 <div class="demo-head">Progress</div>
 <div class="panel">

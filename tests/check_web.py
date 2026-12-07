@@ -57,6 +57,18 @@ class FakeBot:
     async def listen_channel_set(self, gid, uid, cid, excluded):
         calls.append(("channel", gid, uid, cid, excluded)); self._gate()
         return 200, {"id": cid, "name": "lab", "category": None, "excluded": excluded, "eligible": True, "heard": 12, "read_limit": 200}
+    # tidy up: the GET can fail on its own (an older bot)
+    tidy_mode = "ok"
+    tidy_state = {"state": "idle", "available": True, "model": "claude-fable-5-2", "effort": "medium", "reviewed_at": None,
+                  "outcome": None, "reviewed_notes": None, "retry_after": 0, "suggestions": []}
+    tidy_started = (202, {"state": "running"})
+    tidy_done = (200, {"ok": True, "action": "dismiss"})
+    async def tidy(self, gid, uid):
+        calls.append(("tidy", gid, uid)); self._gate()
+        if self.tidy_mode != "ok": raise BotAPIError(self.tidy_mode)
+        return json.loads(json.dumps(self.tidy_state))
+    async def tidy_start(self, gid, uid): calls.append(("tidy_start", gid, uid)); self._gate(); return self.tidy_started
+    async def tidy_action(self, gid, uid, key, action): calls.append(("tidy_action", gid, uid, key, action)); self._gate(); return self.tidy_done
 
 signer = itsdangerous.TimestampSigner("test-secret")
 def cookie(session): return signer.sign(base64.b64encode(json.dumps(session).encode())).decode()
@@ -67,8 +79,10 @@ F = {"X-Requested-With": "fetch"}
 writes = [("PUT", "/guild/500/data/memory", {"enabled": False}), ("POST", "/guild/500/data/memory/notes", {"text": "t", "about": "7"}),
           ("PATCH", "/guild/500/data/memory/notes/5", {"text": "t"}), ("DELETE", "/guild/500/data/memory/notes/5", None),
           ("DELETE", "/guild/500/data/memory/notes?about=7", None), ("DELETE", "/guild/500/data/memory/notes?all=confirm", None),
-          ("PUT", "/guild/500/data/memory/channels/80", {"excluded": True}), ("POST", "/guild/500/data/memory/listen", None)]
-reads = ["/guild/500/memory", "/guild/500/usage", "/guild/500/data/usage", "/guild/500/data/memory/listen", "/guild/500/data/memory/listen/report"]
+          ("PUT", "/guild/500/data/memory/channels/80", {"excluded": True}), ("POST", "/guild/500/data/memory/listen", None),
+          ("POST", "/guild/500/data/memory/tidy", None), ("POST", "/guild/500/data/memory/tidy/0123456789abcdef", {"action": "apply"})]
+reads = ["/guild/500/memory", "/guild/500/usage", "/guild/500/data/usage", "/guild/500/data/memory/listen", "/guild/500/data/memory/listen/report",
+         "/guild/500/data/memory/tidy"]
 
 with TestClient(main.app, base_url="https://testserver", follow_redirects=False) as client:
     bot = FakeBot(); main.app.state.bot_api = bot
@@ -89,7 +103,7 @@ with TestClient(main.app, base_url="https://testserver", follow_redirects=False)
     ok(calls == [], f"refused requests never reached the bot: {calls}")
     # admin: pages render, uid from the session
     r = req("GET", "/guild/500/memory", ADMIN)
-    ok(r.status_code == 200 and calls[-1] == ("memory", "500", "42"), "memory page")
+    ok(r.status_code == 200 and ("memory", "500", "42") in calls, "memory page")
     ok("<script>alert(1)" not in r.text and "&lt;script&gt;alert(1)&lt;/script&gt; &amp; tea" in r.text and "<b>Rin</b>" not in r.text, "note text and names escaped")
     ok('href="/guild/500/memory"' in r.text and 'href="/guild/500/usage"' in r.text, "tabs shown to admin")
     r = req("GET", "/guild/500/usage?period=year", ADMIN)
@@ -171,6 +185,109 @@ with TestClient(main.app, base_url="https://testserver", follow_redirects=False)
     ok(req("PATCH", "/guild/500/data/memory/notes/abc", ADMIN, F, {"text": "x"}).status_code == 422, "non-integer note id")
     r = req("POST", "/guild/500/data/memory/notes", ADMIN, {**F, "Content-Type": "application/json"}); ok(True, "")
     ok(calls == [("add", "500", "42", None, None)] or calls == [], f"malformed never reached the bot except empty add: {calls}")
+    # --- tidy up: section, states, data routes
+    from html.parser import HTMLParser
+    class Tidy(HTMLParser):
+        """What memory.js reads off the section: #tidy's data-*, each card's
+        data-key / data-armed, the button's disabled, the cooldown part."""
+        def __init__(self, page):
+            super().__init__(); self.el = {}; self.cards = []; self._in = None; self.feed(page)
+        def handle_starttag(self, tag, attrs):
+            a = dict(attrs)
+            if a.get("id"): self.el[a["id"]] = {**a, "text": ""}; self._in = a["id"]
+            if "tidy-card" in (a.get("class") or "").split(): self.cards.append((a.get("data-key"), a.get("data-armed")))
+        def handle_endtag(self, tag): self._in = None
+        def handle_data(self, data):
+            if self._in: self.el[self._in]["text"] += data
+        def section(self):
+            d = self.el.get("tidy") or {}
+            return d.get("data-state"), d.get("data-ready"), d.get("data-retry-after")
+        def disabled(self): return "disabled" in self.el.get("tidy-start", {})
+        def cooldown(self): return (self.el.get("tidy-cooldown") or {}).get("text")
+    calls.clear()
+    r = req("GET", "/guild/500/memory", ADMIN); t = r.text
+    v = Tidy(t); ok(v.section() == ("idle", "true", "0") and not v.disabled() and v.cooldown() is None and v.cards == [], f"tidy: the attributes memory.js reads, idle {v.section()}")
+    ok(r.status_code == 200 and ("tidy", "500", "42") in calls and 'id="tidy"' in t and "Not reviewed yet." in t and "Nothing to tidy up so far. A review lets Claude look" in t and 'id="tidy-empty">' in t
+       and "A review sends this server&#39;s notes to Claude once (claude-fable-5-2, effort medium). It costs a few cents and changes nothing by itself." in t, "tidy: never reviewed, nothing found: the invitation")
+    ok(t.index('id="tidy"') < t.index('id="note-add"') and 'id="tidy-start">Review notes</button>' in t, "tidy: above the add form, button enabled")
+    X = "<img src=x onerror=alert(1)>"
+    real_memory = FakeBot.memory
+    async def tidy_memory(self, gid, uid):
+        d = await real_memory(self, gid, uid)
+        d["notes"] += [{"id": 7, "text": "Likes tea.", "about": {"id": "7", "name": "Rin"}, "by": None, "source": "auto", "ts": None},
+                       {"id": 9, "text": "x", "about": {"id": "9", "name": "Unknown"}, "by": None, "source": "auto", "ts": None}]
+        return d
+    FakeBot.memory = tidy_memory
+    S = lambda key, kind, source, about, notes, **k: {"key": key, "kind": kind, "source": source, "rule": None, "about": about, "notes": notes, "keep": None, "text": None, "reason": None, **k}
+    NT = lambda i, text="Likes tea.": {"id": i, "text": text, "source": "auto"}
+    FakeBot.tidy_state = {**FakeBot.tidy_state, "outcome": "ok", "reviewed_at": "2026-12-07T14:03:00+00:00", "reviewed_notes": 42, "suggestions": [
+        S("a" * 16, "delete", "rule", "7", [NT(8), NT(10)], rule="duplicate", keep=NT(7)),
+        S("b" * 16, "delete", "rule", "9", [NT(9, "x")], rule="left"),
+        S("c" * 16, "rewrite", "review", None, [NT(1, X), NT(2)], text="Tea " + X, reason="Why " + X),
+        S("d" * 16, "rewrite", "review", "7", [NT(7)], text="Likes green tea.", reason="Clearer."),
+        S("e" * 16, "delete", "review", "8", [NT(11)], reason="Old news."),
+        S("nothex", "delete", "rule", None, [NT(3)], rule="left"), "junk"]}
+    r = req("GET", "/guild/500/memory", ADMIN); t = r.text; FakeBot.memory = real_memory
+    cards = t.split('class="tidy-card"')[1:]
+    v = Tidy(t)
+    ok(v.cards == [("a" * 16, "Delete 2 notes?"), ("b" * 16, "Delete this note?"), ("c" * 16, "Replace 2 notes?"), ("d" * 16, ""), ("e" * 16, "Delete this note?")] and v.section() == ("idle", "true", "0"), f"tidy cards: data-key and armed label as memory.js reads them {v.cards}")
+    ok(r.status_code == 200 and len(cards) == 5 and "nothex" not in t and 'id="tidy-empty" hidden>' in t and "Last review: 2026-12-07 14:03 UTC, 42 notes read." in t, f"tidy: five cards in the bot's order, a bad key dropped, empty line hidden ({len(cards)})")
+    ok('data-armed="Delete 2 notes?"' in cards[0] and ">Delete</span>" in cards[0] and "Same as #7</span>" in cards[0] and "Says" not in cards[0] and "They say the same as note #7, which stays." in cards[0] and '<a href="/guild/500/member/7">Rin</a>' in cards[0] and ">Rule</span>" in cards[0] and "button-danger button-sm\" data-tidy-apply" in cards[0], "tidy card: rule duplicate")
+    ok('data-armed="Delete this note?"' in cards[1] and "About Unknown member <span class=\"caption\">ID 9</span>" in cards[1] and "This member is no longer on the server." in cards[1], "tidy card: rule left, unnamed member")
+    ok(">Merge</span>" in cards[2] and 'data-armed="Replace 2 notes?"' in cards[2] and "About the server" in cards[2] and ">Becomes</span>" in cards[2] and "Claude&#39;s review" in cards[2] and "button-quiet button-sm\" data-tidy-apply" in cards[2], "tidy card: merge")
+    ok(X not in t and "&lt;img src=x onerror=alert(1)&gt;" in cards[2] and "Tea &lt;img" in cards[2] and "Why &lt;img" in cards[2], "tidy card: note text, new text and reason escaped")
+    ok(">Reword</span>" in cards[3] and 'data-armed=""' in cards[3] and "Clearer." in cards[3], "tidy card: a single note reworded doesn't arm")
+    ok(">Delete</span>" in cards[4] and "Old news." in cards[4] and "About Unknown member <span class=\"caption\">ID 8</span>" in cards[4], "tidy card: review delete; a member without notes here is unnamed")
+    FakeBot.tidy_state = {**FakeBot.tidy_state, "suggestions": []}
+    t = req("GET", "/guild/500/memory", ADMIN).text; ok('id="tidy-empty">Nothing to tidy up.</p>' in t, "tidy: nothing to tidy up after a review")
+    for change, want, attrs, status, cooldown, label in (
+            (dict(state="running"), "Reviewing…</button>", ("running", "true", "0"), "Last review: 2026-12-07 14:03 UTC, 42 notes read.", None, "running"),
+            (dict(retry_after=600), "Review notes</button>", ("idle", "true", "600"), "Last review: 2026-12-07 14:03 UTC, 42 notes read.", "The next one is possible in about 10 minutes.", "cooldown"),
+            (dict(available=False), "Reviews need an API key for Claude, and the bot has none.", ("idle", "false", "0"), "Last review: 2026-12-07 14:03 UTC, 42 notes read.", None, "no API key"),
+            (dict(outcome="failed", retry_after=60), "Review notes</button>", ("idle", "true", "60"), "The last review failed.", "The next one is possible in about 1 minute.", "failed")):
+        FakeBot.tidy_state = {**FakeBot.tidy_state, **change}
+        t = req("GET", "/guild/500/memory", ADMIN).text; v = Tidy(t)
+        ok(v.disabled() and want in t and v.section() == attrs and v.el["tidy-status"]["text"].strip() == status and v.cooldown() == cooldown,
+           f"tidy button disabled: {label} {v.section()} {v.el['tidy-status']['text'].strip()!r} {v.cooldown()!r}")
+        FakeBot.tidy_state = {**FakeBot.tidy_state, "state": "idle", "retry_after": 0, "available": True, "outcome": "ok"}
+    async def no_notes(self, gid, uid): d = await real_memory(self, gid, uid); d["notes"] = []; return d
+    FakeBot.memory = no_notes
+    t = req("GET", "/guild/500/memory", ADMIN).text; FakeBot.memory = real_memory
+    v = Tidy(t); ok(v.disabled() and v.section() == ("idle", "false", "0") and "There are no notes, so there is nothing to review." in t, "tidy: zero notes, nothing to review")
+    # each of the page's extra calls fails on its own, with all of them made
+    FakeBot.extra = {"listening": True}; FakeBot.tidy_mode = "outdated"; calls.clear()
+    r = req("GET", "/guild/500/memory", ADMIN)
+    ok(r.status_code == 200 and {c[0] for c in calls} >= {"tidy", "status", "report"} and 'id="listen-now"' in r.text and 'id="listen-report"' in r.text and 'id="tidy"' not in r.text, "tidy fails, listening succeeds: button and report kept, no tidy section")
+    FakeBot.tidy_mode = "ok"; FakeBot.listen_mode = "unavailable"; calls.clear()
+    r = req("GET", "/guild/500/memory", ADMIN)
+    ok(r.status_code == 200 and {c[0] for c in calls} >= {"tidy", "status", "report"} and 'id="listen-now"' not in r.text and 'id="listen-report"' not in r.text and 'id="tidy"' in r.text and 'id="listen-toggle"' in r.text, "listening fails, tidy succeeds: the tidy section kept")
+    FakeBot.listen_mode = "ok"; FakeBot.extra = {}
+    for mode in ("outdated", "unavailable", "forbidden", "boom"):
+        FakeBot.tidy_mode = mode
+        r = req("GET", "/guild/500/memory", ADMIN); ok(r.status_code == 200 and 'id="tidy"' not in r.text and 'id="memory-toggle"' in r.text and 'id="note-add"' in r.text, f"tidy call fails ({mode}): page without the section")
+    FakeBot.tidy_mode = "outdated"; ok(req("GET", "/guild/500/data/memory/tidy", ADMIN).json() == {"error": "outdated"}, "tidy poll: older bot 503")
+    FakeBot.tidy_mode = "forbidden"; ok(req("GET", "/guild/500/data/memory/tidy", ADMIN).status_code == 403, "tidy poll: bot 403 -> 403")
+    FakeBot.tidy_mode = "boom"; ok(req("GET", "/guild/500/data/memory/tidy", ADMIN).status_code == 502, "tidy poll: other errors 502")
+    FakeBot.tidy_mode = "ok"; FakeBot.tidy_state = {**FakeBot.tidy_state, "state": "running"}
+    r = req("GET", "/guild/500/data/memory/tidy?requested_by=1", ADMIN); d = r.json()
+    ok(r.status_code == 200 and calls[-1] == ("tidy", "500", "42") and d["state"] == "running" and d["blocked"] is True and set(d) >= {"status", "hint", "empty", "suggestions"}, f"tidy poll: the view as JSON, user from the session {sorted(d)}")
+    FakeBot.tidy_state = {**FakeBot.tidy_state, "state": "idle"}
+    r = req("POST", "/guild/500/data/memory/tidy", ADMIN, F, {"requested_by": "1"}); ok(r.status_code == 202 and r.json() == {"state": "running"} and calls[-1] == ("tidy_start", "500", "42"), "tidy start: 202 passed through, user from the session")
+    for answer in ((409, {"error": "early", "retry_after": 300}), (409, {"error": "busy"}), (409, {"error": "empty"}), (409, {"error": "unavailable"})):
+        FakeBot.tidy_started = answer; r = req("POST", "/guild/500/data/memory/tidy", ADMIN, F); ok((r.status_code, r.json()) == answer, f"tidy start: {answer[1]['error']} passed through")
+    FakeBot.tidy_started = (202, {"state": "running"})
+    K = "0123456789abcdef"
+    r = req("POST", f"/guild/500/data/memory/tidy/{K}", ADMIN, F, {"action": "apply", "requested_by": "1", "key": "f" * 16, "text": "x"})
+    ok(r.status_code == 200 and calls[-1] == ("tidy_action", "500", "42", K, "apply"), f"tidy action: only `action` forwarded, user and key from the session and URL {calls[-1]}")
+    r = req("POST", f"/guild/500/data/memory/tidy/{K}", ADMIN, F, {}); ok(calls[-1] == ("tidy_action", "500", "42", K, None), "tidy action: a missing action is the bot's to refuse")
+    for answer in ((404, {"error": "unknown suggestion"}), (409, {"error": "stale"}), (400, {"error": "bad action"}), (200, {"ok": True, "action": "apply", "deleted": [31], "note": None})):
+        FakeBot.tidy_done = answer; r = req("POST", f"/guild/500/data/memory/tidy/{K}", ADMIN, F, {"action": "dismiss"}); ok((r.status_code, r.json()) == answer, f"tidy action: {answer} passed through")
+    calls.clear()
+    for key in ("abc", "0123456789abcdeg", "0123456789abcdef0", "0123456789abcde", "%2e%2e", "0123456789abcde%2F"):
+        # (a trailing "/" gets Starlette's slash redirect, 307, before any route)
+        ok(req("POST", f"/guild/500/data/memory/tidy/{key}", ADMIN, F, {"action": "apply"}).status_code in (400, 404, 405, 307), f"tidy key '{key}' refused")
+    ok(calls == [] and req("POST", "/guild/600/data/memory/tidy/abc", ADMIN, F, {"action": "apply"}).status_code == 403 and req("POST", "/guild/500/data/memory/tidy/abc", None, F).status_code in (302, 307), "bad tidy keys never reach the bot; access is still checked first")
+    FakeBot.tidy_state = {**FakeBot.tidy_state, "outcome": None, "reviewed_at": None, "reviewed_notes": None}
     # bot says no / is old / chat off
     bot.mode = "forbidden"
     ok(req("GET", "/guild/500/memory", ADMIN).status_code == 403 and req("GET", "/guild/500/usage", ADMIN).status_code == 403, "bot 403 -> 403 page")
@@ -180,6 +297,7 @@ with TestClient(main.app, base_url="https://testserver", follow_redirects=False)
     r = req("GET", "/guild/500/usage", ADMIN); ok(r.status_code == 200 and "needs updating" in r.text, "outdated usage page")
     r = req("PUT", "/guild/500/data/memory", ADMIN, F, {"enabled": True}); ok(r.status_code == 503 and r.json() == {"error": "outdated"}, "outdated write 503")
     ok(req("POST", "/guild/500/data/memory/listen", ADMIN, F).status_code == 503 and req("PUT", "/guild/500/data/memory/channels/80", ADMIN, F, {"excluded": True}).status_code == 503, "outdated listening writes 503")
+    ok(req("POST", "/guild/500/data/memory/tidy", ADMIN, F).json() == {"error": "outdated"} and req("POST", "/guild/500/data/memory/tidy/0123456789abcdef", ADMIN, F, {"action": "apply"}).status_code == 503, "outdated tidy writes 503")
     bot.mode = "unavailable"
     r = req("GET", "/guild/500/memory", ADMIN); ok(r.status_code == 200 and "isn't running" in r.text, "chat off")
     bot.mode = "boom"
@@ -230,5 +348,16 @@ full = V({"days": 14, "model": "m", "effort": "low", "totals": {"runs": 3, "line
           "runs": [{"at": AT, "via": "discord", "outcome": "off"}, {"at": AT, "via": "auto", "outcome": "quiet", "lines": 0, "min_lines": 20}, {"at": AT, "via": "auto", "outcome": "failed", "lines": 30, "channels": 2}, {"at": AT, "via": "auto", "outcome": "ok", "lines": 30, "channels": 1, "notes": 2}]})
 ok(full["head"] == "Last 14 days · m, effort low" and [(t["value"], t["caption"]) for t in full["tiles"]] == [("3", "1 model call"), ("5,000", "12,345 tokens in, 67 out"), ("2", "of 4 taken · 1 edited · 1 deleted"), ("$1.50", "At list prices, in US dollars"), ("$0.75", "Total cost over the notes still kept")] and full["per_day"] == [{"day": "2026-12-07", "runs": "1", "lines": "5,000", "notes": "4", "cost": "—"}], f"report tiles and days {full['tiles']}")
 ok([(r["via"], r["outcome"], r["read"], r["notes"]) for r in full["runs"]] == [("Discord", "Listening was off", "—", "—"), ("Automatic", "Too little to read", "No lines, needs 20", "—"), ("Automatic", "Failed", "30 lines in 2 channels", "—"), ("Automatic", "Done", "30 lines in 1 channel", "2")], f"report runs {full['runs']}")
+T = N.tidy_view
+e = T(None, None)
+ok(e["state"] == "idle" and e["suggestions"] == [] and e["blocked"] is False and e["status"] == "Not reviewed yet." and e["hint"] == "A review sends this server's notes to Claude once. It costs a few cents and changes nothing by itself.", f"tidy view: nothing from the bot still renders {e}")
+junk = T({"state": "running", "available": False, "suggestions": [None, 1, {"key": "a" * 16, "kind": "rewrite", "notes": [{"id": 1}]}, {"key": "a" * 16, "kind": "move", "notes": [{"id": 1}]},
+          {"key": "a" * 16, "kind": "delete", "notes": []}, {"key": "a" * 16, "kind": "delete", "notes": "x"}, {"key": 5, "kind": "delete", "notes": [{"id": 1}]},
+          {"key": "a" * 16, "kind": "delete", "source": "rule", "rule": "duplicate", "about": None, "notes": [{"id": "x", "text": None}, "y"], "keep": "z"}]}, {})
+ok(junk["blocked"] and not junk["ready"] and len(junk["suggestions"]) == 1 and junk["suggestions"][0]["notes"] == [{"id": 0, "text": ""}] and junk["suggestions"][0]["reason"] == "Says the same as another note, which stays." and junk["suggestions"][0]["result"] is None and junk["empty"] == "Nothing to tidy up.", f"tidy view: junk from the bot can't break it {junk['suggestions']}")
+sv = T({"outcome": "failed", "retry_after": 60}, {})
+ok(sv["status"] == "The last review failed." and sv["cooldown"] == "The next one is possible in about 1 minute." and T({}, {})["cooldown"] == "", "tidy view: the cooldown apart from the caption, so the page can drop it")
+ok([N.tidy_status({"retry_after": s, "outcome": "ok"}) for s in (1, 3600, 7300)] == ["Last review. The next one is possible in about 1 minute.", "Last review. The next one is possible in about an hour.", "Last review. The next one is possible in about 2 hours."] and N.tidy_status({"outcome": "ok", "reviewed_at": "2026-01-02T03:04:00+02:00", "reviewed_notes": 1}) == "Last review: 2026-01-02 01:04 UTC, 1 note read.", "tidy status: cooldown and time in UTC")
+ok(N.tidy_key_ok("0123456789ABCDEF") and not N.tidy_key_ok("0123456789abcdef\n") and not N.tidy_key_ok(None), "tidy key shape")
 print(f"{n - fails}/{n} ok")
 sys.exit(1 if fails else 0)

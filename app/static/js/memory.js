@@ -15,18 +15,22 @@ function initMemory(gid) {
   rowMessage.className = "form-message";
   rowMessage.setAttribute("role", "status");
   rowMessage.hidden = true;
+  // "Tidy up" speaks in its own section, for the same reason, through its
+  // own sayTidy() rather than `target`.
+  const tidyMessage = document.getElementById("tidy-message");
   let target = message;
 
   function say(text, critical) {
     // One message at a time: whichever isn't speaking now goes quiet.
-    for (const el of [message, rowMessage]) if (el !== target) el.hidden = true;
+    for (const el of [message, rowMessage, tidyMessage]) if (el && el !== target) el.hidden = true;
     target.textContent = text;
     target.classList.toggle("form-message-critical", !!critical);
     target.hidden = !text;
   }
 
-  // -> {status, data}, or null after showing why the request got nowhere.
-  async function send(method, url, body) {
+  // -> {status, data}, or null after showing why the request got nowhere
+  // (through `speak`, say() unless the caller has its own place).
+  async function send(method, url, body, speak = say) {
     let resp;
     try {
       resp = await fetch(url, {
@@ -35,16 +39,16 @@ function initMemory(gid) {
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     } catch (e) {
-      say("Couldn't reach the server. Nothing was changed.", true);
+      speak("Couldn't reach the server. Nothing was changed.", true);
       return null;
     }
     const contentType = resp.headers.get("content-type") || "";
     if (resp.redirected) {
-      say("Session expired — reload the page.", true);
+      speak("Session expired — reload the page.", true);
       return null;
     }
     if (!contentType.includes("application/json")) {
-      say("Something went wrong on the server. Reload the page to see the current state.", true);
+      speak("Something went wrong on the server. Reload the page to see the current state.", true);
       return null;
     }
     let data = {};
@@ -53,7 +57,7 @@ function initMemory(gid) {
   }
 
   // Shows the reason for a refused change; true if the request succeeded.
-  function succeeded(result) {
+  function succeeded(result, speak = say) {
     if (!result) return false;
     if (result.status >= 200 && result.status < 300) return true;
     const reasons = {
@@ -68,7 +72,7 @@ function initMemory(gid) {
     if (!text && result.data.error === "empty text") text = "That note is empty.";
     if (!text && result.data.error === "invalid about") text = "That isn't a user ID.";
     if (!text && result.data.error === "unknown channel") text = "That channel is no longer in the list — reload the page.";
-    say(text || "That didn't work. Nothing was changed.", true);
+    speak(text || "That didn't work. Nothing was changed.", true);
     return false;
   }
 
@@ -318,6 +322,197 @@ function initMemory(gid) {
           ? "You're no longer permitted to manage this server's notes."
           : "Couldn't load the report for that period.";
       reportMessage.hidden = false;
+    });
+  }
+
+  // --- Tidy up --------------------------------------------------------------
+  // "Review notes" starts a review by Claude on the bot (up to a few
+  // minutes); the page then asks every 3 seconds until it is done. The
+  // suggestions are drawn by the server (app.notes.tidy_view), so the page
+  // then reloads, unless the review wasn't started here or there is unsaved
+  // work on the page: then a button offers the reload. Apply reloads as well,
+  // since the notes changed; Dismiss only removes its card. Everything here
+  // speaks in the section's own message (sayTidy), never through `target`.
+  const tidy = document.getElementById("tidy");
+  if (tidy) {
+    const tidyStart = document.getElementById("tidy-start");
+    const tidyHint = document.getElementById("tidy-hint");
+    const tidyEmpty = document.getElementById("tidy-empty");
+    const tidyReady = tidy.dataset.ready === "true";
+    let reviewing = tidy.dataset.state === "running";
+    let startedHere = false;
+    let cooling = false;
+    let tidyPolling = false;
+
+    // `action`, if given, is a button after the text: {label, run}.
+    function sayTidy(text, critical, action) {
+      for (const el of [message, rowMessage]) el.hidden = true;
+      tidyMessage.textContent = text;
+      if (action) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "button button-quiet button-sm";
+        button.textContent = action.label;
+        button.addEventListener("click", action.run);
+        tidyMessage.append(" ", button);
+      }
+      tidyMessage.classList.toggle("form-message-critical", !!critical);
+      tidyMessage.hidden = !text;
+    }
+
+    // Something typed on the page that a reload would throw away.
+    function unsavedWork() {
+      if (root.querySelector(".note-edit")) return true;
+      for (const id of ["note-text", "notes-clear-word"]) {
+        const field = document.getElementById(id);
+        if (field && field.value.trim()) return true;
+      }
+      return false;
+    }
+
+    function drawTidyStart() {
+      tidyStart.disabled = !tidyReady || reviewing || cooling;
+      tidyStart.textContent = reviewing ? "Reviewing…" : "Review notes";
+      tidyHint.textContent = reviewing ? tidyHint.dataset.running : tidyHint.dataset.idle;
+    }
+
+    // The bot's cooldown: the button comes back once it has run out, and the
+    // caption's "next one is possible in …" goes with it.
+    function coolDown(seconds) {
+      if (!(seconds > 0)) return;
+      cooling = true;
+      drawTidyStart();
+      setTimeout(() => {
+        cooling = false;
+        const said = document.getElementById("tidy-cooldown");
+        if (said) said.hidden = true;
+        drawTidyStart();
+      }, seconds * 1000);
+    }
+
+    async function pollTidy() {
+      if (tidyPolling) return;
+      tidyPolling = true;
+      while (tidyPolling) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        // Silent while all is well: send() only hands its complaint here.
+        let why = "";
+        const result = await send("GET", `${base}/tidy`, undefined, (text) => { why = text; });
+        if (result && result.status === 200 && result.data.state === "running") continue;
+        tidyPolling = false;
+        reviewing = false;
+        if (result && result.status === 200) {
+          if (startedHere && !unsavedWork()) {
+            sayTidy("The review is done. Loading its suggestions…");
+            window.location.reload();
+            return;
+          }
+          coolDown(Number(result.data.retry_after) || 0);
+          drawTidyStart();
+          sayTidy("The review is done.", false, { label: "Show suggestions", run: () => window.location.reload() });
+          return;
+        }
+        drawTidyStart();
+        sayTidy(!result ? why
+          : result.status === 403 ? "You're no longer permitted to manage this server's notes."
+          : "Couldn't find out whether the review is done. Reload the page to see.", true);
+        return;
+      }
+    }
+
+    function startReview() {
+      reviewing = true;
+      drawTidyStart();
+      pollTidy();
+    }
+
+    tidyStart.addEventListener("click", async () => {
+      tidyStart.disabled = true;
+      const result = await send("POST", `${base}/tidy`, undefined, sayTidy);
+      if (!result) { drawTidyStart(); return; }
+      if (result.status === 202) {
+        startedHere = true;
+        startReview();
+        sayTidy("The review has started. The page reloads with its suggestions when it is done.");
+        return;
+      }
+      drawTidyStart();
+      if (result.status === 409) {
+        const reason = result.data.error;
+        if (reason === "busy") {
+          // Someone else's review: its end is offered, not forced on this page.
+          startReview();
+          sayTidy("A review is already running. You can load its suggestions here when it is done.");
+        } else if (reason === "early") {
+          const seconds = Number(result.data.retry_after) || 0;
+          const minutes = Math.max(1, Math.ceil(seconds / 60));
+          coolDown(seconds);
+          sayTidy(`The last review was only a short while ago. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`, true);
+        } else if (reason === "empty") {
+          sayTidy("There are no notes to review.", true);
+        } else if (reason === "unavailable") {
+          sayTidy("Reviews need an API key for Claude, and the bot has none.", true);
+        } else {
+          sayTidy("A review can't start right now.", true);
+        }
+        return;
+      }
+      succeeded(result, sayTidy);
+    });
+
+    coolDown(Number(tidy.dataset.retryAfter) || 0);
+    // A review already going on when the page loaded: wait for it as well.
+    if (reviewing) startReview();
+
+    function dropCard(card) {
+      card.remove();
+      tidyEmpty.hidden = !!tidy.querySelector(".tidy-card");
+    }
+
+    tidy.addEventListener("click", async (evt) => {
+      const button = evt.target.closest("button");
+      const card = button && button.closest(".tidy-card");
+      if (!card) return;
+      const apply = button.hasAttribute("data-tidy-apply");
+      if (!apply && !button.hasAttribute("data-tidy-dismiss")) return;
+      // Asks once more only when applying deletes a note.
+      if (apply && card.dataset.armed && !armed(button, card.dataset.armed)) return;
+      const buttons = card.querySelectorAll("button");
+      for (const b of buttons) b.disabled = true;
+      const result = await send("POST", `${base}/tidy/${encodeURIComponent(card.dataset.key)}`,
+                                { action: apply ? "apply" : "dismiss" }, sayTidy);
+      const error = result && result.data.error;
+      if (result && result.status === 404 && error === "unknown suggestion") {
+        dropCard(card);
+        sayTidy("That suggestion no longer exists. Nothing was changed.", true);
+        return;
+      }
+      if (result && result.status === 409 && error === "stale") {
+        // A note it names was changed or deleted since.
+        sayTidy("These notes changed since the suggestion was made. Nothing was changed; reloading…", true);
+        setTimeout(() => window.location.reload(), 2000);
+        return;
+      }
+      // Anything else refused keeps the card with its buttons, e.g. a 404
+      // "unknown guild" from a bot that has left the server.
+      const done = result && result.status >= 200 && result.status < 300;
+      if (!done) {
+        if (result && (result.status === 404 || result.status === 409)) {
+          sayTidy("That didn't work. Nothing was changed.", true);
+        } else {
+          succeeded(result, sayTidy);
+        }
+        for (const b of buttons) b.disabled = false;
+        return;
+      }
+      if (apply) {
+        // The server groups and counts the notes, as after an add or delete.
+        sayTidy("Applied. Loading the notes…");
+        window.location.reload();
+        return;
+      }
+      dropCard(card);
+      sayTidy("Suggestion dismissed.");
     });
   }
 

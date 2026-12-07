@@ -47,7 +47,15 @@ width, load it in a `<iframe width=390>` on a wider window instead.
 ## Checks
 
 `.venv/bin/python tests/check_web.py` runs the offline checks for the memory,
-usage and listening routes (fake bot API, test session secret, no `.env`).
+usage, listening and tidy-up routes (fake bot API, test session secret, no
+`.env`: it `chdir`s into a fresh temp folder before importing `app.main`,
+whose loader reads `.env` from the working directory). GitHub Actions runs
+the same script on every push and pull request (`.github/workflows/tests.yml`,
+Python 3.13, a plain `pip install -r requirements.txt`), so it must stay
+self-contained: nothing outside the repo and `requirements.txt`. Starlette is
+not pinned there (fastapi asks for `starlette>=0.46.0`), so the runner
+installs the newest one while a venv keeps what it was built with: a check
+that fails only on GitHub may be a Starlette release, not the change.
 Run it before proposing a commit that touches those routes, `app/notes.py`
 or `memory.html`, and extend it with the change: its `FakeBot` needs every
 `BotAPIClient` method the page calls. It checks behaviour and wording, not
@@ -171,14 +179,55 @@ as a filter, the edit route adds it to the bot's answer as `origin`, and
 `scripts/preview.py` imports it (the module needs no `.env`). Destructive
 buttons arm on the first click instead of opening a browser dialog.
 
+**Tidy up** (above "Add a note") lists the bot's suggestions for cleaning up
+the notes (`GET …/memory/tidy`): its own rules (`duplicate`, `left`), computed
+on every read and listed first, then the last review by Claude, which "Review
+notes" starts (`POST …/memory/tidy` through `_memory_write`; 202, then
+`memory.js` polls the GET every 3s until `state` is `idle`, as "Listen now"
+does, a page loaded mid-review too, and then reloads so the cards are
+server-rendered). It reloads by itself only on the page that started the
+review and only with nothing unsaved (an open note edit, text in the add form,
+a typed confirm word); otherwise, and after `busy` or a page loaded mid-review,
+it says "The review is done." with a "Show suggestions" button that reloads.
+Its 409s (`busy`, `early` with `retry_after`, `empty`, `unavailable`) pass
+through and are worded in `memory.js`. All of it speaks in `#tidy-message`
+through `sayTidy()` and never touches the shared `target` (the poll keeps a
+request open for minutes); `send()` and `succeeded()` take the speaker as an
+optional last argument, and the poll passes one that stays quiet unless the
+request failed. Each card is
+applied or dismissed alone (`POST …/memory/tidy/{key}`: only `action` is
+forwarded, and a key that isn't 16 hex characters never leaves this app).
+Apply reloads, like adds and deletes; Dismiss removes the card in place and
+shows the empty line once none are left; `stale` (409) says so and reloads, a
+404 `unknown suggestion` drops the card, and any other refusal (a 404
+`unknown guild` from a bot that left the server) keeps it with its buttons.
+The caption renders the cooldown sentence (`tidy_cooldown`) in its own
+`#tidy-cooldown`, which `memory.js` hides when the cooldown runs out and the
+button comes back. Every string (badge, "Becomes" / "Same as #n", a rule's
+reason, source, the armed label, the caption with the last review and the
+cooldown, the hint with model and effort, the empty states) is worded once,
+in `app/notes.py` `tidy_view`; the template renders it, the poll route sends
+it as JSON (without member names or a note count: the page only reads
+`state` and `retry_after` there), and the preview imports it. Apply asks again in place only
+when it deletes a note (a merge or a delete; a single note reworded doesn't).
+The section is left out when the page load's `tidy` call fails (older bot: a
+bare 404, or 503), as the "Listen now" button is, and it doesn't depend on
+the listening switch. Cards are `.tidy-card`, never `.note-group`, so the
+note filter leaves them alone; the notes inside are `.note-item`s without
+Edit/Delete buttons.
+
 The preview's fetch stub answers non-GET requests with canned success, so the
 page's reactions can be looked at there; nothing is stored. "Listen now"
 answers 202, one poll still running, the next one done with a made-up result; the report's
-period select gets `listen_report_view` output for each period. `memory_empty` (also
-the older-bot case: no channel list, no "Listen now", no report), `memory_listening_off`
-(the dimmed channel list, not counted yet, a disabled "Listen now", a quiet automatic run
-and an empty report) and `usage_outdated` are the variants worth a look
-besides the defaults. The note filter skips the channel groups
+period select gets `listen_report_view` output for each period. "Review notes" answers
+202, one poll still running, the next one done (the page reloads to the same fixture);
+Apply and Dismiss get canned success. The default page has one card of each kind (a
+rule duplicate, a rule `left`, and a review's merge, reword and delete). `memory_empty` (also
+the older-bot case: no channel list, no "Listen now", no report, no "Tidy up"), `memory_listening_off`
+(the dimmed channel list, not counted yet, a disabled "Listen now", a quiet automatic run,
+an empty report and a never-reviewed "Tidy up" with nothing found) and `usage_outdated` are the variants worth a look
+besides the defaults. The memory pages are shot taller (4400px wide, 7600px mobile)
+than the rest, since "Tidy up" sits below the channel list and the report. The note filter skips the channel groups
 (`.note-group:not(.channel-group)`); channel rows are `.channel-item`, not
 `.note-item`, so the note handlers never see them.
 

@@ -40,7 +40,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 from app.notes import (  # noqa: E402  (needs no .env, unlike app.main)
     LISTEN_REPORT_DAYS, channel_depth, channel_groups, channels_counted, listen_report_view, listen_result,
-    memory_count_mode, note_origin, usd,
+    memory_count_mode, note_origin, tidy_view, usd,
 )
 TEMPLATES = os.path.join(REPO, "app", "templates")
 STATIC = os.path.join(REPO, "app", "static")
@@ -242,8 +242,14 @@ def memory(empty: bool = False) -> tuple[Ctx, list]:
         note(21, "Mondays are banana day; the microwave is off limits until someone has checked it.", None, okabe, "mod", 9),
         note(17, "The lab meets in #lab-notes before every experiment.", None, mayuri, "auto", 6),
         note(20, "Calls himself Hououin Kyouma and wants to be addressed that way. " + "Insists on it at length. " * 5, okabe, okabe, "auto", 8),
+        note(22, "Wants to be called Hououin Kyouma.", okabe, okabe, "listen", 9,
+             c(id="900000000000000007", name="lab-notes")),
         note(12, "Only drinks Dr Pepper, the intellectual's beverage.", okabe, okabe, "auto", 2),
         note(19, "Sews cosplay outfits and says tutturu as a greeting.", mayuri, mayuri, "listen", 7,
+             c(id="900000000000000007", name="lab-notes")),
+        note(11, "Said good morning on a Tuesday.", mayuri, mayuri, "listen", 3,
+             c(id="900000000000000008", name="general")),
+        note(14, "Experiments get planned in #lab-notes.", None, daru, "listen", 3,
              c(id="900000000000000007", name="lab-notes")),
         note(15, "Prefers to be called a super hacker, not a hacker.", daru, okabe, "mod", 4,
              c(id="900000000000000008", name="general")),
@@ -278,6 +284,42 @@ def memory(empty: bool = False) -> tuple[Ctx, list]:
     # heard: usable lines in the 6 hours before channels_counted_at.
     return c(enabled=True, listening=True, note_limit=200, notes=notes, channels=channels,
              channels_counted_at="2026-10-09T18:40:00+00:00"), groups
+
+
+def tidy(reviewed: bool = True) -> dict:
+    """/memory/tidy fixture: the rules' two kinds first (a duplicate, notes
+    about someone who left), then a review's merge, reword and delete. Never
+    reviewed: nothing found by the rules, no review yet."""
+    if not reviewed:
+        return c(state="idle", available=True, model="claude-fable-5-2", effort="medium", reviewed_at=None,
+                 outcome=None, reviewed_notes=None, retry_after=0, suggestions=[])
+    notes = {n.id: n for n in memory()[0].notes}
+
+    def ref(*ids):
+        return [c(id=i, text=notes[i].text, source=notes[i].source) for i in ids]
+
+    def sug(key, kind, source, about, ids, rule=None, keep=None, text=None, reason=None):
+        return c(key=key, kind=kind, source=source, rule=rule, about=about, notes=ref(*ids),
+                 keep=ref(keep)[0] if keep else None, text=text, reason=reason)
+    return c(state="idle", available=True, model="claude-fable-5-2", effort="medium",
+             reviewed_at="2026-10-09T17:20:00+00:00", outcome="ok", reviewed_notes=10, retry_after=0,
+             suggestions=[
+                 sug("a1b2c3d4e5f60718", "delete", "rule", "1", [22], rule="duplicate", keep=20),
+                 sug("0f1e2d3c4b5a6978", "delete", "rule", "900000000000000042", [8], rule="left"),
+                 sug("5e6f7a8b9c0d1e2f", "rewrite", "review", None, [14, 17],
+                     text="The lab meets in #lab-notes before every experiment and plans it there.",
+                     reason="Both notes say where experiments are planned; one note is enough."),
+                 sug("9a8b7c6d5e4f3a2b", "rewrite", "review", "1", [12],
+                     text="Drinks only Dr Pepper, which he calls the intellectual's beverage.",
+                     reason="The note repeats his own words as if they were a fact."),
+                 sug("1122334455667788", "delete", "review", "3", [11],
+                     reason="A greeting on one morning says nothing lasting about her."),
+             ])
+
+
+def tidy_names(mem) -> dict:
+    """Member names as the page takes them from the notes (app.main)."""
+    return {n.about.id: n.about.name for n in mem.notes if n.about}
 
 
 def listen_status(last=None) -> Ctx:
@@ -445,12 +487,13 @@ def pages() -> dict[str, dict]:
         "memory.html": shell(nav_active="memory", state="ok", memory=mem, groups=mem_groups,
                              listen=listen_status(LISTEN_LAST),
                              report=listen_report_view(listen_report()), report_days=LISTEN_REPORT_DAYS,
+                             tidy=tidy_view(tidy(), tidy_names(mem), len(mem.notes)),
                              people=[user(i + 1, n) for i, n in enumerate(sorted(NAMES))]),
         # Memory switched off and nothing stored: no filter, no danger zone.
         # Also an older bot: no run status, so no "Listen now" button and no
-        # listening report.
+        # listening report, and no "Tidy up".
         "memory_empty.html": ("memory.html", shell(nav_active="memory", state="ok", memory=mem_empty,
-                                                   groups=[], people=[], listen=None, report=None)),
+                                                   groups=[], people=[], listen=None, report=None, tidy=None)),
         # Listening switched off: the channel list is dimmed, with a hint.
         # (memory_empty is also the bot-without-channels case: no list at all.)
         # Not counted since the bot loaded, and an empty report.
@@ -466,6 +509,8 @@ def pages() -> dict[str, dict]:
                                                  cost_per_kept_note=None),
                                         per_day=[], runs=[])),
             report_days=LISTEN_REPORT_DAYS,
+            # Never reviewed and nothing found by the rules: the invitation.
+            tidy=tidy_view(tidy(reviewed=False), tidy_names(mem), len(mem.notes)),
             people=[user(i + 1, n) for i, n in enumerate(sorted(NAMES))])),
         "usage.html": shell(nav_active="usage", state="ok", period="month", usage=usage()),
         # What the page shows while the bot is older than this app.
@@ -590,6 +635,30 @@ FETCH_STUB = r"""
     // memory.js's changes: nothing is stored here, the stub just answers the
     // way the bot would so the page's own reactions can be looked at.
     const method = (init && init.method) || "GET";
+    if (String(url).endsWith("/memory/tidy")) {
+      // "Review notes": the start answers 202, the first poll still finds the
+      // review running, the next one done; the page then reloads (and shows
+      // the same fixture again, since nothing is stored).
+      let status = 200, body;
+      if (method === "POST") {
+        window.__tidyPolls = 0;
+        status = 202;
+        body = {state: "running"};
+      } else {
+        window.__tidyPolls = (window.__tidyPolls || 0) + 1;
+        body = {state: window.__tidyPolls < 2 ? "running" : "idle"};
+      }
+      return Promise.resolve({ok: true, status, redirected: false,
+                              headers: jsonHeaders, json: () => Promise.resolve(body)});
+    }
+    if (String(url).includes("/memory/tidy/")) {
+      // Apply (the page reloads) or Dismiss (the card goes): canned success.
+      const sent = init.body ? JSON.parse(init.body) : {};
+      const body = sent.action === "apply" ? {ok: true, action: "apply", deleted: [], note: null}
+                                           : {ok: true, action: "dismiss"};
+      return Promise.resolve({ok: true, status: 200, redirected: false,
+                              headers: jsonHeaders, json: () => Promise.resolve(body)});
+    }
     if (String(url).includes("/memory/listen/report")) {
       const days = new URLSearchParams(String(url).split("?")[1] || "").get("days") || "7";
       const body = listenReports[days] || listenReports["7"];
@@ -744,6 +813,10 @@ def screenshot(chrome: str) -> None:
             for label, width, height in VIEWPORTS:
                 if label == "mobile" and page not in ("dashboard", "channel", "me", "health", "memory", "usage"):
                     continue
+                # The memory pages run long: "Tidy up" sits below the channel
+                # list and the report, far past the usual window.
+                if page.startswith("memory"):
+                    height = 4400 if label == "wide" else 7600
                 out = os.path.join(SHOTS, f"{page}-{theme}-{label}.png")
                 subprocess.run([
                     chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars",

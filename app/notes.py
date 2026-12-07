@@ -1,6 +1,7 @@
 """Wording for Kurisu's notes on the memory page. Kept free of the app's
 configuration so scripts/preview.py can import it."""
 
+import re
 from datetime import datetime, timezone
 
 
@@ -269,4 +270,165 @@ def listen_report_view(report: dict) -> dict:
         "runs": runs,
         "empty": "" if _int(totals.get("runs")) or runs else "No runs in this period.",
         "fates_note": "Kept: still there as an overheard note. Edited: a mod changed it. Deleted: gone.",
+    }
+
+
+# --- Tidy up -------------------------------------------------------------
+# Suggestions for cleaning up the notes: the bot's rules (computed on every
+# read) and the last review by Claude. A suggestion's key is the bot's 16 hex
+# characters; anything else never goes into a URL or on to the bot.
+_TIDY_KEY = re.compile(r"[0-9a-fA-F]{16}")
+
+
+def tidy_key_ok(key) -> bool:
+    return isinstance(key, str) and _TIDY_KEY.fullmatch(key) is not None
+
+
+def _wait(seconds: int) -> str:
+    """How long a cooldown still runs, roughly: "about 5 minutes"."""
+    minutes = max(1, -(-seconds // 60))
+    if minutes < 60:
+        return f"about {_count(minutes, 'minute')}"
+    hours = round(minutes / 60)
+    return "about an hour" if hours == 1 else f"about {hours} hours"
+
+
+def tidy_status(state: dict) -> str:
+    """The caption next to "Review notes": how the last review went, and when
+    the next one is possible if that isn't now (tidy_last + tidy_cooldown,
+    which the page renders apart so the second can go once it has run out)."""
+    cooldown = tidy_cooldown(state)
+    return f"{tidy_last(state)} {cooldown}" if cooldown else tidy_last(state)
+
+
+def tidy_cooldown(state: dict) -> str:
+    """When the next review is possible, if that isn't now. Empty otherwise."""
+    retry = _int(state.get("retry_after"))
+    return f"The next one is possible in {_wait(retry)}." if retry > 0 else ""
+
+
+def tidy_last(state: dict) -> str:
+    """How the last review went."""
+    outcome = state.get("outcome")
+    if outcome == "ok":
+        when = _utc_minute(state.get("reviewed_at"))
+        head = f"Last review: {when}" if when else "Last review"
+        read = state.get("reviewed_notes")
+        if isinstance(read, int) and not isinstance(read, bool):
+            text = f"{head}, {_count(read, 'note')} read."
+        else:
+            text = f"{head}."
+    elif outcome == "failed":
+        text = "The last review failed."
+    else:
+        text = "Not reviewed yet."
+    return text
+
+
+def _tidy_note(note) -> dict | None:
+    if not isinstance(note, dict):
+        return None
+    return {"id": _int(note.get("id")), "text": str(note.get("text") or "")}
+
+
+def _tidy_reason(s: dict, notes: list, keep: dict | None) -> str:
+    """One sentence on why: the review's own, or a fixed one for a rule."""
+    if s.get("source") != "rule":
+        return str(s.get("reason") or "")
+    if s.get("rule") == "duplicate":
+        stays = f"note #{keep['id']}" if keep else "another note"
+        says = "Says" if len(notes) == 1 else "They say"
+        return f"{says} the same as {stays}, which stays."
+    if s.get("rule") == "left":
+        return "This member is no longer on the server."
+    return str(s.get("reason") or "")
+
+
+def _tidy_suggestion(s, names: dict) -> dict | None:
+    """One suggestion as its card shows it, or None if the bot's entry is
+    unusable (and so can't be acted on either)."""
+    if not isinstance(s, dict) or not tidy_key_ok(s.get("key")):
+        return None
+    kind = s.get("kind")
+    notes = [n for n in map(_tidy_note, _list(s.get("notes"))) if n]
+    if kind not in ("rewrite", "delete") or not notes:
+        return None
+    keep = _tidy_note(s.get("keep")) if s.get("rule") == "duplicate" else None
+    if kind == "rewrite":
+        if not isinstance(s.get("text"), str):
+            return None
+        label = "Merge" if len(notes) > 1 else "Reword"
+        result = {"label": "Becomes", "text": s["text"]}
+        # A single note reworded deletes nothing, so it doesn't ask twice.
+        armed = f"Replace {len(notes)} notes?" if len(notes) > 1 else ""
+    else:
+        label = "Delete"
+        result = {"label": f"Same as #{keep['id']}", "text": keep["text"]} if keep else None
+        armed = "Delete this note?" if len(notes) == 1 else f"Delete {len(notes)} notes?"
+    about = s.get("about")
+    if about is None:
+        who = None
+    else:
+        # As the note groups do it: a member the bot can't name is
+        # "Unknown member" with the id, anyone else links to the profile.
+        name = names.get(str(about))
+        who = {"id": str(about), "name": name if name and name != "Unknown" else None}
+    return {
+        "key": s["key"],
+        "kind": kind,
+        "label": label,
+        "badge": "badge-critical" if kind == "delete" else "badge-neutral",
+        "about": who,
+        "notes": notes,
+        "result": result,
+        "reason": _tidy_reason(s, notes, keep),
+        "source": "Rule" if s.get("source") == "rule" else "Claude's review",
+        "armed": armed,
+    }
+
+
+def tidy_view(state: dict, names: dict, notes_count: int | None = None) -> dict:
+    """The "Tidy up" section as the memory page shows it, every string worded
+    here: the template renders it on page load and the poll route sends it as
+    JSON. `names` maps member ids to names as the bot's note list gives them
+    ("Unknown" for someone it can't name); `notes_count` is how many notes
+    the server has, if known (none: nothing to review)."""
+    if not isinstance(state, dict):
+        state = {}
+    running = state.get("state") == "running"
+    available = state.get("available") is not False
+    retry = _int(state.get("retry_after"))
+    ready = available and notes_count != 0
+    model = state.get("model") or ""
+    effort = state.get("effort") or ""
+    if model and effort:
+        using = f" ({model}, effort {effort})"
+    elif model:
+        using = f" ({model})"
+    else:
+        using = ""
+    if not available:
+        hint = "Reviews need an API key for Claude, and the bot has none."
+    else:
+        hint = (f"A review sends this server's notes to Claude once{using}. "
+                "It costs a few cents and changes nothing by itself.")
+    if notes_count == 0:
+        empty = "There are no notes, so there is nothing to review."
+    elif state.get("outcome") == "ok" or not available:
+        empty = "Nothing to tidy up."
+    else:
+        empty = ("Nothing to tidy up so far. A review lets Claude look for notes that repeat, "
+                 "contradict each other or are out of date.")
+    suggestions = [v for v in (_tidy_suggestion(s, names or {}) for s in _list(state.get("suggestions"))) if v]
+    return {
+        "state": "running" if running else "idle",
+        "ready": ready,
+        "blocked": not ready or running or retry > 0,
+        "retry_after": retry,
+        "status": tidy_last(state),
+        "cooldown": tidy_cooldown(state),
+        "hint": hint,
+        "running_hint": "Claude is reading the notes. This can take a few minutes.",
+        "empty": empty,
+        "suggestions": suggestions,
     }

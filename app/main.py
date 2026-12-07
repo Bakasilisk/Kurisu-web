@@ -31,7 +31,7 @@ from app import auth, authz  # noqa: E402
 from app.botapi import BotAPIClient, BotAPIError  # noqa: E402
 from app.notes import (  # noqa: E402
     COUNT_MODES, LISTEN_REPORT_DAYS, channel_depth, channel_groups, channels_counted, listen_report_view,
-    listen_result, memory_count_mode, note_origin, usd,
+    listen_result, memory_count_mode, note_origin, tidy_key_ok, tidy_view, usd,
 )
 
 logger = logging.getLogger("kurisu-web")
@@ -759,20 +759,27 @@ async def memory_page(request: Request, gid: str):
             people = []
     # The "Listen now" button and the listening report: only where the
     # listening switch is shown and the bot can say how its runs are going.
-    # Any failure (an older bot answers 503 or 404) just leaves them out.
-    listen = report = None
-    if memory is not None and memory.get("listening") is not None:
+    # The "Tidy up" section: wherever the bot has it. Any failure (an older
+    # bot answers 503 or 404) just leaves the part out.
+    listen = report = tidy = None
+    if memory is not None:
         uid = request.session["user"]["id"]
-        listen, report = await asyncio.gather(
-            bot_api.listen_status(gid, uid),
-            bot_api.listen_report(gid, uid, LISTEN_REPORT_DAYS[0]),
-            return_exceptions=True,
-        )
-        for result in (listen, report):
+        asks = {"tidy": bot_api.tidy(gid, uid)}
+        if memory.get("listening") is not None:
+            asks["listen"] = bot_api.listen_status(gid, uid)
+            asks["report"] = bot_api.listen_report(gid, uid, LISTEN_REPORT_DAYS[0])
+        answers = dict(zip(asks, await asyncio.gather(*asks.values(), return_exceptions=True)))
+        for result in answers.values():
             if isinstance(result, BaseException) and not isinstance(result, BotAPIError):
                 raise result
-        listen = None if isinstance(listen, BotAPIError) else listen
-        report = None if isinstance(report, BotAPIError) else listen_report_view(report)
+        answers = {k: None if isinstance(v, BotAPIError) else v for k, v in answers.items()}
+        listen = answers.get("listen")
+        report = listen_report_view(answers["report"]) if answers.get("report") is not None else None
+        if answers["tidy"] is not None:
+            # Names as the note groups show them: from the notes' `about`.
+            names = {n["about"]["id"]: n["about"].get("name")
+                     for n in memory.get("notes") or [] if isinstance(n.get("about"), dict)}
+            tidy = tidy_view(answers["tidy"], names, len(memory.get("notes") or []))
     try:
         guild, switcher = await _guild_nav(bot_api, request, gid)
     except BotAPIError:
@@ -784,7 +791,7 @@ async def memory_page(request: Request, gid: str):
         request, "memory.html",
         _page_ctx(request, gid=gid, guild=guild, nav_active="memory", switcher=switcher,
                   memory=memory, state=state, groups=groups, listen=listen, report=report,
-                  report_days=LISTEN_REPORT_DAYS,
+                  report_days=LISTEN_REPORT_DAYS, tidy=tidy,
                   people=sorted(people, key=lambda u: u["name"].casefold())),
     )
 
@@ -917,6 +924,55 @@ async def data_listen_report(request: Request, gid: str, days: str = ""):
         raise HTTPException(status_code=502, detail="bot API unavailable")
     # Sent worded (app.notes.listen_report_view), as the page renders it.
     return JSONResponse(listen_report_view(report))
+
+
+@app.get("/guild/{gid}/data/memory/tidy")
+async def data_tidy_status(request: Request, gid: str):
+    redirect = _require_access(request, gid)
+    if redirect:
+        return redirect
+    try:
+        state = await request.app.state.bot_api.tidy(gid, request.session["user"]["id"])
+    except BotAPIError as e:
+        reason = str(e)
+        if reason == "forbidden":
+            raise HTTPException(status_code=403, detail="forbidden")
+        if reason in _MANAGER_STATES:
+            return JSONResponse({"error": reason}, status_code=503)
+        raise HTTPException(status_code=502, detail="bot API unavailable")
+    # Sent worded (app.notes.tidy_view). The page only polls this for `state`
+    # while a review runs and then reloads, so it isn't worth asking the bot
+    # for the notes every 3s: members here are unnamed, and there is no note
+    # count (nothing about an empty server is said).
+    return JSONResponse(tidy_view(state, {}))
+
+
+@app.post("/guild/{gid}/data/memory/tidy")
+async def data_tidy_start(request: Request, gid: str):
+    # The bot runs the review in the background and answers 202; the page
+    # then polls the GET above. Its 409s (busy/early/empty/unavailable) pass
+    # through.
+    return await _memory_write(
+        request, gid, "tidy review",
+        lambda api, uid, body: api.tidy_start(gid, uid),
+    )
+
+
+@app.post("/guild/{gid}/data/memory/tidy/{key}")
+async def data_tidy_action(request: Request, gid: str, key: str):
+    # The bot's 16 hex characters; anything else never leaves this app, as in
+    # data_listen_channel_set.
+    if not tidy_key_ok(key):
+        redirect = _require_access(request, gid)
+        if redirect:
+            return redirect
+        raise HTTPException(status_code=400, detail="bad request")
+    return await _memory_write(
+        # Only `action` goes on; the bot checks it is "apply" or "dismiss".
+        # The log line names the key, never the body.
+        request, gid, f"tidy key={key}",
+        lambda api, uid, body: api.tidy_action(gid, uid, key, body.get("action")),
+    )
 
 
 @app.post("/guild/{gid}/data/memory/notes")
