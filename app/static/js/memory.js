@@ -258,6 +258,21 @@ function initMemory(gid) {
     if (!row.hasAttribute("data-orphan")) {
       row.querySelector("[data-channel-toggle]").textContent = entry.excluded ? "Include" : "Exclude";
     }
+    // The caption comes worded from the server (app.notes.channel_depth).
+    // Only this row is redrawn: excluding the busiest channel moves the
+    // deeper read to another one, which shows after a reload.
+    if (typeof entry.depth === "string") {
+      let depth = row.querySelector(".channel-depth");
+      if (!depth && entry.depth) {
+        depth = document.createElement("span");
+        depth.className = "caption channel-depth";
+        row.querySelector(".channel-name").append(depth);
+      }
+      if (depth) {
+        depth.textContent = entry.depth;
+        depth.hidden = !entry.depth;
+      }
+    }
   }
 
   async function toggleChannel(button, row) {

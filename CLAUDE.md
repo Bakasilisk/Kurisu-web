@@ -108,7 +108,13 @@ false`). `app/notes.py` `channel_groups` (a template filter) groups it by
 category and puts those orphans last, where they only offer "Remove
 exclusion"; a row is redrawn in place from the bot's answer to
 `PUT …/memory/channels/{cid}` (only `excluded` is forwarded), and an orphan
-that comes back un-excluded is removed from the page. `drawSwitches()` also
+that comes back un-excluded is removed from the page. Each row's caption (`app/notes.py` `channel_depth`: messages counted since
+her last run, and how far back the next run reads — 200 for the busiest
+channel, 100 for the rest) is worded only there: the template uses it as a
+filter and the PUT route adds it to the bot's answer as `depth`, the same way
+the note edit route adds `origin`. Only the toggled row is redrawn, so
+excluding the busiest channel moves its deeper read elsewhere only after a
+reload. `drawSwitches()` also
 dims that list, with a hint, while memory or listening is off — dimmed, not
 disabled, so exclusions can be set up beforehand. The template only
 emits each switch's `data-enabled`; `drawSwitches()` in `memory.js` writes

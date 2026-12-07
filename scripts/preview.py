@@ -38,7 +38,7 @@ except ImportError:  # pragma: no cover
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
-from app.notes import channel_groups, note_origin  # noqa: E402  (needs no .env, unlike app.main)
+from app.notes import channel_depth, channel_groups, note_origin  # noqa: E402  (needs no .env, unlike app.main)
 TEMPLATES = os.path.join(REPO, "app", "templates")
 STATIC = os.path.join(REPO, "app", "static")
 OUT = os.path.join(REPO, ".preview")
@@ -265,16 +265,18 @@ def memory(empty: bool = False) -> tuple[Ctx, list]:
     groups.sort(key=lambda g: (g.about is not None, (g.about.name if g.about else "").casefold()))
     # Server order: uncategorised first, then by category; one exclusion
     # whose channel is gone, one whose channel turned age-restricted.
-    def chan(cid, name, category, excluded=False, eligible=True):
+    # heard/read_limit: "general" is the busiest (reads 200), a few others
+    # would be read (100), one has nothing new, an excluded one still counts.
+    def chan(cid, name, category, excluded=False, eligible=True, heard=0, read_limit=None):
         return c(id=f"9000000000000000{cid:02d}", name=name, category=category,
-                 excluded=excluded, eligible=eligible)
+                 excluded=excluded, eligible=eligible, heard=heard, read_limit=read_limit)
     channels = [
         chan(1, "rules-and-announcements", None),
-        chan(8, "general", "Lab"),
-        chan(7, "lab-notes", "Lab"),
-        chan(9, "future-gadget-proposals-and-other-very-long-channel-names", "Lab"),
-        chan(10, "bot-commands", "Lab", excluded=True),
-        chan(11, "ibn-5100-hunt", "Expeditions"),
+        chan(8, "general", "Lab", heard=143, read_limit=200),
+        chan(7, "lab-notes", "Lab", heard=21, read_limit=100),
+        chan(9, "future-gadget-proposals-and-other-very-long-channel-names", "Lab", heard=4, read_limit=100),
+        chan(10, "bot-commands", "Lab", excluded=True, heard=37),
+        chan(11, "ibn-5100-hunt", "Expeditions", heard=9, read_limit=100),
         chan(12, "akihabara-meetups", "Expeditions"),
         chan(13, None, None, excluded=True, eligible=False),
         chan(14, "divergence-meter-gossip", "Expeditions", excluded=True, eligible=False),
@@ -534,7 +536,9 @@ FETCH_STUB = r"""
         const orphan = row.hasAttribute("data-orphan");
         const named = row.querySelector(".channel-name").firstChild.textContent.trim();
         body = {id: cid, name: named === "Deleted channel" ? null : named.replace(/^#/, ""),
-                category: null, excluded: sent.excluded, eligible: !orphan};
+                category: null, excluded: sent.excluded, eligible: !orphan,
+                // The real caption is worded by the server; keep the row's.
+                depth: (row.querySelector(".channel-depth") || {}).textContent || ""};
       } else if (method === "PUT") {
         // Like the bot: both switches as they are after the change.
         window.__switches = window.__switches
@@ -681,6 +685,7 @@ def main() -> int:
     env.filters["compact"] = _compact
     env.filters["note_origin"] = note_origin
     env.filters["channel_groups"] = channel_groups
+    env.filters["channel_depth"] = channel_depth
     written = render(env)
     write_index(written)
     print(f"rendered {len(written)} files to {os.path.relpath(OUT, REPO)}/")

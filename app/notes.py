@@ -38,3 +38,21 @@ def channel_groups(channels: list[dict]) -> list[dict]:
     if orphans:
         groups.append({"category": None, "orphan": True, "channels": orphans})
     return groups
+
+
+def channel_depth(channel: dict) -> str:
+    """The caption under a channel in the listening list: what she counted
+    there since her last run and how far back the next run would read (the
+    busiest channel reads further). Empty for an older bot that sends
+    neither, and for an exclusion whose channel is gone."""
+    if "heard" not in channel or not channel.get("eligible", True):
+        return ""
+    heard = channel.get("heard") or 0
+    counted = f"{heard} new since her last run" if heard else "Nothing new since her last run"
+    if channel.get("excluded"):
+        return counted
+    limit = channel.get("read_limit")
+    if limit is None:
+        return counted
+    busiest = " (busiest channel)" if limit > 100 else ""
+    return f"{counted} · next run reads the newest {limit}{busiest}"

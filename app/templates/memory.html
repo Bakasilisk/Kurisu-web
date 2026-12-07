@@ -60,6 +60,8 @@
           <span class="channel-name">
             {% if ch.name %}#{{ ch.name }}{% else %}Deleted channel{% endif %}
             {% if g.orphan and ch.name %}<span class="caption">No longer public</span>{% endif %}
+            {% set depth = ch | channel_depth %}
+            {% if depth %}<span class="caption channel-depth">{{ depth }}</span>{% endif %}
           </span>
           {% if ch.excluded %}<span class="badge badge-neutral">Excluded</span>
           {% else %}<span class="badge badge-good">Listening</span>{% endif %}
@@ -156,7 +158,7 @@
 {% endblock %}
 {% block scripts %}
 {% if state == "ok" %}
-<script src="/static/js/memory.js?v=7"></script>
+<script src="/static/js/memory.js?v=8"></script>
 <script>initMemory("{{ guild.id }}");</script>
 {% endif %}
 {% endblock %}

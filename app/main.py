@@ -29,7 +29,7 @@ from starlette.middleware.sessions import SessionMiddleware  # noqa: E402
 
 from app import auth, authz  # noqa: E402
 from app.botapi import BotAPIClient, BotAPIError  # noqa: E402
-from app.notes import channel_groups, note_origin  # noqa: E402
+from app.notes import channel_depth, channel_groups, note_origin  # noqa: E402
 
 logger = logging.getLogger("kurisu-web")
 
@@ -148,6 +148,7 @@ templates.env.filters["usd"] = _usd
 templates.env.filters["compact"] = _compact
 templates.env.filters["note_origin"] = note_origin
 templates.env.filters["channel_groups"] = channel_groups
+templates.env.filters["channel_depth"] = channel_depth
 
 _ERROR_TEXT = {
     403: ("You don't have access to this server",
@@ -839,11 +840,16 @@ async def data_listen_channel_set(request: Request, gid: str, cid: str):
         if redirect:
             return redirect
         raise HTTPException(status_code=400, detail="bad request")
-    return await _memory_write(
-        request, gid, f"channel={cid}",
+
+    async def set_channel(api, uid, body):
         # Only `excluded` goes on; the bot checks it is a bool.
-        lambda api, uid, body: api.listen_channel_set(gid, uid, cid, body.get("excluded")),
-    )
+        status, payload = await api.listen_channel_set(gid, uid, cid, body.get("excluded"))
+        if status == 200 and isinstance(payload, dict):
+            # The caption under the row, worded in one place (app.notes).
+            payload = {**payload, "depth": channel_depth(payload)}
+        return status, payload
+
+    return await _memory_write(request, gid, f"channel={cid}", set_channel)
 
 
 @app.post("/guild/{gid}/data/memory/notes")
