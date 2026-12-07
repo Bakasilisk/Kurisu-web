@@ -106,6 +106,17 @@ Session cookies are `Secure` (`https_only=True`), so the login flow requires rea
 work end-to-end over a plain `http://` origin (e.g. local `http://127.0.0.1`) beyond checking that
 pages render and redirects are constructed correctly.
 
+## Tests
+
+```bash
+.venv/bin/python tests/check_web.py
+```
+
+An offline check of the memory, AI-usage and listening routes: access tiers, what is passed on
+to the bot, how the page renders with an older bot, and the wording helpers in `app/notes.py`.
+The bot API is a fake and no `.env` is read. It exits 1 and prints `FAIL: …` lines if something
+is off.
+
 ## Run
 
 ```bash

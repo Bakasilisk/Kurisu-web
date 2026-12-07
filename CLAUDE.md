@@ -44,6 +44,15 @@ looks like it overflows the right edge — on the dashboard as much as anywhere
 else. That's the harness, not the CSS. To check a chart page at real phone
 width, load it in a `<iframe width=390>` on a wider window instead.
 
+## Checks
+
+`.venv/bin/python tests/check_web.py` runs the offline checks for the memory,
+usage and listening routes (fake bot API, test session secret, no `.env`).
+Run it before proposing a commit that touches those routes, `app/notes.py`
+or `memory.html`, and extend it with the change: its `FakeBot` needs every
+`BotAPIClient` method the page calls. It checks behaviour and wording, not
+looks; the preview above is still how a visual change gets looked at.
+
 ## Message export
 
 The moderation page's export card is `app/static/js/export.js`
