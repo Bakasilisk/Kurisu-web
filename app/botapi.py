@@ -146,6 +146,20 @@ class BotAPIClient:
             json={"requested_by": requested_by, "excluded": excluded},
         )
 
+    async def listen_start(self, gid: str, requested_by: str) -> tuple[int, dict]:
+        """Start a listening run now. The bot answers 202 and runs it in the
+        background (up to a few minutes); a 409 carries why not (`disabled`,
+        `off`, `busy`, or `early` with `retry_after`) and is passed through."""
+        return await self._manager_send(
+            "POST", f"/api/guilds/{gid}/memory/listen", json={"requested_by": requested_by}
+        )
+
+    async def listen_status(self, gid: str, requested_by: str) -> dict:
+        """Whether a run is going on, the last one's result and how long until
+        a manual run is allowed again. "unavailable" (503) from a bot whose
+        chat cog predates it, "outdated" from one without the route."""
+        return await self._manager_get(f"/api/guilds/{gid}/memory/listen", {"requested_by": requested_by})
+
     async def note_add(self, gid: str, requested_by: str, text, about) -> tuple[int, dict]:
         return await self._manager_send(
             "POST", f"/api/guilds/{gid}/memory/notes",

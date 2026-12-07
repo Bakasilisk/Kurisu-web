@@ -116,7 +116,21 @@ the note edit route adds `origin`. Only the toggled row is redrawn, so
 excluding the busiest channel moves its deeper read elsewhere only after a
 reload. `drawSwitches()` also
 dims that list, with a hint, while memory or listening is off — dimmed, not
-disabled, so exclusions can be set up beforehand. The template only
+disabled, so exclusions can be set up beforehand.
+
+"Listen now" (below the listening switch) starts a run on the bot right away
+(`POST …/memory/listen` through `_memory_write`). The bot answers 202 and
+runs it in the background for up to ~3 minutes, so `memory.js` then polls
+`GET …/memory/listen` every 3s until `state` is `idle`, as the export card
+does; a page loaded mid-run (`data-state="running"`) polls too. The bot's
+409s (`disabled`, `off`, `busy`, `early` with `retry_after`) pass through
+and are worded in `memory.js`; `busy` starts polling as well. The button is
+rendered only when the page load's `listen_status` call succeeded (an older
+bot answers 503 or 404, and the button just isn't there), and
+`drawSwitches()` disables it while memory or listening is off. The caption
+about the last run is worded once, in `app/notes.py` `listen_result`
+(absolute UTC time, like the rest of the site): the template uses it as a
+filter and the GET route adds it to the bot's answer as `text`. The template only
 emits each switch's `data-enabled`; `drawSwitches()` in `memory.js` writes
 badge, label and hint at load and after every change ("Paused" = listening
 on, memory off). A note's caption ("Kurisu, overheard in #x, from a message
@@ -126,9 +140,10 @@ as a filter, the edit route adds it to the bot's answer as `origin`, and
 buttons arm on the first click instead of opening a browser dialog.
 
 The preview's fetch stub answers non-GET requests with canned success, so the
-page's reactions can be looked at there; nothing is stored. `memory_empty` (also
-the bot-without-`channels` case: no channel list), `memory_listening_off`
-(the dimmed channel list) and `usage_outdated` are the variants worth a look
+page's reactions can be looked at there; nothing is stored. "Listen now"
+answers 202, one poll still running, the next one done with a made-up result. `memory_empty` (also
+the older-bot case: no channel list, no "Listen now"), `memory_listening_off`
+(the dimmed channel list, a disabled "Listen now" and a quiet automatic run) and `usage_outdated` are the variants worth a look
 besides the defaults. The note filter skips the channel groups
 (`.note-group:not(.channel-group)`); channel rows are `.channel-item`, not
 `.note-item`, so the note handlers never see them.

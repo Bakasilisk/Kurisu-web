@@ -37,6 +37,18 @@
     <button type="button" class="button button-quiet" id="listen-toggle" data-enabled="{{ 'true' if memory.listening else 'false' }}"></button>
     <span class="caption" id="listen-hint"></span>
   </div>
+  {% if listen %}
+  {# Only when the bot can report on its runs. memory.js disables the button
+     while memory or listening is off (drawSwitches) and polls while a run
+     is going on; the caption below is app.notes.listen_result's wording. #}
+  <div class="memory-bar">
+    <button type="button" class="button button-quiet button-sm" id="listen-now"
+            data-state="{{ 'running' if listen.state == 'running' else 'idle' }}">Listen now</button>
+    <span class="caption" id="listen-now-hint"></span>
+  </div>
+  {% set last_run = listen.last | listen_result %}
+  <p class="caption" id="listen-last"{% if not last_run %} hidden{% endif %}>{{ last_run }}</p>
+  {% endif %}
   {% endif %}
   <p id="memory-message" class="form-message" role="status" hidden></p>
 
@@ -158,7 +170,7 @@
 {% endblock %}
 {% block scripts %}
 {% if state == "ok" %}
-<script src="/static/js/memory.js?v=8"></script>
+<script src="/static/js/memory.js?v=9"></script>
 <script>initMemory("{{ guild.id }}");</script>
 {% endif %}
 {% endblock %}

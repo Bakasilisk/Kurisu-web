@@ -108,6 +108,25 @@ function initMemory(gid) {
   const channels = document.getElementById("listen-channels");
   const channelsHint = document.getElementById("channels-hint");
 
+  // "Listen now" (if the bot can report on its runs): disabled while memory
+  // or listening is off, and while a run is going on.
+  const listenNow = document.getElementById("listen-now");
+  const listenNowHint = document.getElementById("listen-now-hint");
+  const listenLast = document.getElementById("listen-last");
+  let listenRunning = !!listenNow && listenNow.dataset.state === "running";
+
+  function drawListenNow() {
+    if (!listenNow) return;
+    const off = !state.enabled ? "memory" : !state.listening ? "listening" : null;
+    listenNow.disabled = !!off || listenRunning;
+    listenNow.textContent = listenRunning ? "Listening…" : "Listen now";
+    listenNowHint.textContent = listenRunning
+      ? "She is reading the last 6 hours. This can take a few minutes."
+      : off
+        ? `Needs ${off} to be on.`
+        : "Reads the last 6 hours now (at most every 15 minutes).";
+  }
+
   function drawSwitches() {
     drawRow("memory", "memory", state.enabled, MEMORY_LOOK[state.enabled ? "on" : "off"]);
     if (listenToggle) {
@@ -122,6 +141,7 @@ function initMemory(gid) {
         : "";
       channelsHint.hidden = !off;
     }
+    drawListenNow();
   }
   drawSwitches();
 
@@ -144,6 +164,87 @@ function initMemory(gid) {
   }
   wireSwitch(memoryToggle, "enabled", "Memory");
   wireSwitch(listenToggle, "listening", "Listening");
+
+  // --- Listen now ---------------------------------------------------------
+  // The bot runs it in the background (up to a few minutes), so after the
+  // start the page asks every 3 seconds until she is done. The result's
+  // wording comes from the server (app.notes.listen_result).
+  let polling = false;
+
+  function stopListening() {
+    polling = false;
+    listenRunning = false;
+    drawListenNow();
+  }
+
+  async function pollListen() {
+    if (polling) return;
+    polling = true;
+    while (polling) {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      const result = await send("GET", `${base}/listen`);
+      if (!result) { stopListening(); return; }  // send() said why
+      if (result.status !== 200) {
+        say(result.status === 403
+          ? "You're no longer permitted to manage this server's notes."
+          : "Couldn't find out whether she is done. Reload the page to see.", true);
+        stopListening();
+        return;
+      }
+      if (result.data.state === "running") continue;
+      const text = typeof result.data.text === "string" ? result.data.text : "";
+      if (listenLast && text) {
+        listenLast.textContent = text;
+        listenLast.hidden = false;
+      }
+      stopListening();
+      say(text || "She is done listening.");
+      return;
+    }
+  }
+
+  function startPolling() {
+    listenRunning = true;
+    drawListenNow();
+    pollListen();
+  }
+
+  if (listenNow) {
+    listenNow.addEventListener("click", async () => {
+      listenNow.disabled = true;
+      const result = await send("POST", `${base}/listen`);
+      if (!result) { drawListenNow(); return; }
+      if (result.status === 202) {
+        startPolling();
+        say("She is listening now. This can take a few minutes.");
+        return;
+      }
+      if (result.status === 409) {
+        const reason = result.data.error;
+        if (reason === "busy") {
+          say("She is listening right now.");
+          startPolling();
+          return;
+        }
+        drawListenNow();
+        if (reason === "early") {
+          const minutes = Math.max(1, Math.ceil((Number(result.data.retry_after) || 0) / 60));
+          say(`She listened only a short while ago. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`, true);
+        } else if (reason === "off") {
+          say("Listening is off here.", true);
+        } else if (reason === "disabled") {
+          say("Memory is off here.", true);
+        } else {
+          say("She can't listen right now.", true);
+        }
+        return;
+      }
+      drawListenNow();
+      succeeded(result);
+    });
+    // A run already going on when the page loaded: wait for it as well.
+    if (listenRunning) startPolling();
+  }
 
   // --- Add ----------------------------------------------------------------
   const form = document.getElementById("note-add");

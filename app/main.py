@@ -29,7 +29,7 @@ from starlette.middleware.sessions import SessionMiddleware  # noqa: E402
 
 from app import auth, authz  # noqa: E402
 from app.botapi import BotAPIClient, BotAPIError  # noqa: E402
-from app.notes import channel_depth, channel_groups, note_origin  # noqa: E402
+from app.notes import channel_depth, channel_groups, listen_result, note_origin  # noqa: E402
 
 logger = logging.getLogger("kurisu-web")
 
@@ -149,6 +149,7 @@ templates.env.filters["compact"] = _compact
 templates.env.filters["note_origin"] = note_origin
 templates.env.filters["channel_groups"] = channel_groups
 templates.env.filters["channel_depth"] = channel_depth
+templates.env.filters["listen_result"] = listen_result
 
 _ERROR_TEXT = {
     403: ("You don't have access to this server",
@@ -761,6 +762,15 @@ async def memory_page(request: Request, gid: str):
             people = [e["user"] for e in top.get("entries", []) if e["user"].get("name") != "Unknown"]
         except (BotAPIError, KeyError, TypeError):
             people = []
+    # The "Listen now" button: only where the listening switch is shown and
+    # the bot can say how its runs are going. Any failure (an older bot
+    # answers 503 or 404) just leaves the button out.
+    listen = None
+    if memory is not None and memory.get("listening") is not None:
+        try:
+            listen = await bot_api.listen_status(gid, request.session["user"]["id"])
+        except BotAPIError:
+            listen = None
     try:
         guild, switcher = await _guild_nav(bot_api, request, gid)
     except BotAPIError:
@@ -771,7 +781,7 @@ async def memory_page(request: Request, gid: str):
     return templates.TemplateResponse(
         request, "memory.html",
         _page_ctx(request, gid=gid, guild=guild, nav_active="memory", switcher=switcher,
-                  memory=memory, state=state, groups=groups,
+                  memory=memory, state=state, groups=groups, listen=listen,
                   people=sorted(people, key=lambda u: u["name"].casefold())),
     )
 
@@ -850,6 +860,36 @@ async def data_listen_channel_set(request: Request, gid: str, cid: str):
         return status, payload
 
     return await _memory_write(request, gid, f"channel={cid}", set_channel)
+
+
+@app.post("/guild/{gid}/data/memory/listen")
+async def data_listen_start(request: Request, gid: str):
+    # The bot runs it in the background and answers 202; the page then polls
+    # the GET below. Its 409s (disabled/off/busy/early) pass through.
+    return await _memory_write(
+        request, gid, "listen now",
+        lambda api, uid, body: api.listen_start(gid, uid),
+    )
+
+
+@app.get("/guild/{gid}/data/memory/listen")
+async def data_listen_status(request: Request, gid: str):
+    redirect = _require_access(request, gid)
+    if redirect:
+        return redirect
+    try:
+        status = await request.app.state.bot_api.listen_status(gid, request.session["user"]["id"])
+    except BotAPIError as e:
+        reason = str(e)
+        if reason == "forbidden":
+            raise HTTPException(status_code=403, detail="forbidden")
+        if reason in _MANAGER_STATES:
+            return JSONResponse({"error": reason}, status_code=503)
+        raise HTTPException(status_code=502, detail="bot API unavailable")
+    if status.get("last"):
+        # The last run's caption, worded in one place (app.notes).
+        status = {**status, "text": listen_result(status["last"])}
+    return JSONResponse(status)
 
 
 @app.post("/guild/{gid}/data/memory/notes")

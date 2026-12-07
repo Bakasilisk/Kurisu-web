@@ -38,7 +38,7 @@ except ImportError:  # pragma: no cover
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
-from app.notes import channel_depth, channel_groups, note_origin  # noqa: E402  (needs no .env, unlike app.main)
+from app.notes import channel_depth, channel_groups, listen_result, note_origin  # noqa: E402  (needs no .env, unlike app.main)
 TEMPLATES = os.path.join(REPO, "app", "templates")
 STATIC = os.path.join(REPO, "app", "static")
 OUT = os.path.join(REPO, ".preview")
@@ -284,6 +284,17 @@ def memory(empty: bool = False) -> tuple[Ctx, list]:
     return c(enabled=True, listening=True, note_limit=200, notes=notes, channels=channels), groups
 
 
+def listen_status(last=None) -> Ctx:
+    """/memory/listen fixture: no run going on, `last` the previous one."""
+    return c(state="idle", last=last, retry_after=0)
+
+
+# What a finished run looks like: the default page's last run, and what the
+# stub's poll answers once a "Listen now" click is done.
+LISTEN_LAST = c(outcome="ok", lines=143, channels=6, notes=1, at="2026-10-09T18:40:00+00:00", via="web")
+LISTEN_DONE = c(outcome="ok", lines=57, channels=3, notes=2, at="2026-10-10T09:15:00+00:00", via="web")
+
+
 def pages() -> dict[str, dict]:
     mem, mem_groups = memory()
     mem_empty, _ = memory(empty=True)
@@ -395,14 +406,19 @@ def pages() -> dict[str, dict]:
         # Download link, and export.js's poller has something to talk to
         # (see FETCH_STUB's "export" route below).
         "memory.html": shell(nav_active="memory", state="ok", memory=mem, groups=mem_groups,
+                             listen=listen_status(LISTEN_LAST),
                              people=[user(i + 1, n) for i, n in enumerate(sorted(NAMES))]),
         # Memory switched off and nothing stored: no filter, no danger zone.
+        # Also an older bot: no run status, so no "Listen now" button.
         "memory_empty.html": ("memory.html", shell(nav_active="memory", state="ok", memory=mem_empty,
-                                                   groups=[], people=[])),
+                                                   groups=[], people=[], listen=None)),
         # Listening switched off: the channel list is dimmed, with a hint.
         # (memory_empty is also the bot-without-channels case: no list at all.)
         "memory_listening_off.html": ("memory.html", shell(
             nav_active="memory", state="ok", memory=Ctx(mem, listening=False), groups=mem_groups,
+            # "Listen now" disabled with its hint; the last run was a quiet automatic one.
+            listen=listen_status(c(outcome="quiet", lines=3, channels=0, notes=0,
+                                   at="2026-10-09T12:05:00+00:00", via="auto")),
             people=[user(i + 1, n) for i, n in enumerate(sorted(NAMES))])),
         "usage.html": shell(nav_active="usage", state="ok", period="month", usage=usage()),
         # What the page shows while the bot is older than this app.
@@ -520,10 +536,27 @@ FETCH_STUB = r"""
   };
   const jsonHeaders = {get: () => "application/json"};
   const editOrigins = __EDIT_ORIGINS__;
+  const listenDone = __LISTEN_DONE__;
   window.fetch = (url, init) => {
     // memory.js's changes: nothing is stored here, the stub just answers the
     // way the bot would so the page's own reactions can be looked at.
     const method = (init && init.method) || "GET";
+    if (String(url).endsWith("/memory/listen")) {
+      // "Listen now": the start answers 202, the first poll still finds her
+      // listening, the next one done with a made-up result.
+      let status = 200, body;
+      if (method === "POST") {
+        window.__listenPolls = 0;
+        status = 202;
+        body = {state: "running"};
+      } else if ((window.__listenPolls = (window.__listenPolls || 0) + 1) < 2) {
+        body = {state: "running", last: null, retry_after: 900};
+      } else {
+        body = listenDone;
+      }
+      return Promise.resolve({ok: true, status, redirected: false,
+                              headers: jsonHeaders, json: () => Promise.resolve(body)});
+    }
     if (method !== "GET") {
       const sent = init.body ? JSON.parse(init.body) : {};
       let body;
@@ -579,6 +612,9 @@ def render(env: Environment) -> list[str]:
     edited = {str(n.id): note_origin({**n, "source": "mod", "by": editor}) for n in memory()[0].notes}
     edited[""] = note_origin({"source": "mod", "by": editor})
     stub = stub.replace("__EDIT_ORIGINS__", json.dumps(edited))
+    # The poll's answer after a "Listen now", captioned the way the route does.
+    done = {"state": "idle", "last": LISTEN_DONE, "retry_after": 900, "text": listen_result(LISTEN_DONE)}
+    stub = stub.replace("__LISTEN_DONE__", json.dumps(done))
 
     for out_name, spec in pages().items():
         template_name, ctx = spec if isinstance(spec, tuple) else (out_name, spec)
@@ -686,6 +722,7 @@ def main() -> int:
     env.filters["note_origin"] = note_origin
     env.filters["channel_groups"] = channel_groups
     env.filters["channel_depth"] = channel_depth
+    env.filters["listen_result"] = listen_result
     written = render(env)
     write_index(written)
     print(f"rendered {len(written)} files to {os.path.relpath(OUT, REPO)}/")

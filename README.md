@@ -32,8 +32,11 @@ enforces itself (see `../Kurisu/API.md`):
   re-checks the signed-in user's Manage Server right (or bot ownership) live on every call:
   **Memory** (`/guild/{id}/memory`) lists the notes Kurisu's chat keeps about the server and
   its members and lets an admin add, edit and delete them, switch the memory, and her
-  listening in public channels, on or off, and exclude single channels from listening
+  listening in public channels, on or off, exclude single channels from listening, and
+  start a listening run right away ("Listen now": reads the last 6 hours, at most every 15
+  minutes; the page polls until it's done and shows the result of the last run)
   (`PUT /guild/{id}/data/memory`, `PUT /guild/{id}/data/memory/channels/{cid}`,
+  `POST /guild/{id}/data/memory/listen`, polled through its `GET`,
   `POST`/`DELETE /guild/{id}/data/memory/notes`,
   `PATCH`/`DELETE /guild/{id}/data/memory/notes/{nid}`, all behind the same
   `X-Requested-With` check as the export start), and **AI usage** (`/guild/{id}/usage`) shows
