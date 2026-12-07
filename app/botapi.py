@@ -160,6 +160,14 @@ class BotAPIClient:
         chat cog predates it, "outdated" from one without the route."""
         return await self._manager_get(f"/api/guilds/{gid}/memory/listen", {"requested_by": requested_by})
 
+    async def listen_report(self, gid: str, requested_by: str, days: int) -> dict:
+        """Her listening runs over the last `days` days (the bot takes 1-30):
+        totals with cost, per day, and the latest runs with what became of
+        their notes. "unavailable"/"outdated" from a bot without it."""
+        return await self._manager_get(
+            f"/api/guilds/{gid}/memory/listen/report", {"requested_by": requested_by, "days": days}
+        )
+
     async def note_add(self, gid: str, requested_by: str, text, about) -> tuple[int, dict]:
         return await self._manager_send(
             "POST", f"/api/guilds/{gid}/memory/notes",

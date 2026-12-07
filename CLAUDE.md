@@ -108,11 +108,18 @@ false`). `app/notes.py` `channel_groups` (a template filter) groups it by
 category and puts those orphans last, where they only offer "Remove
 exclusion"; a row is redrawn in place from the bot's answer to
 `PUT …/memory/channels/{cid}` (only `excluded` is forwarded), and an orphan
-that comes back un-excluded is removed from the page. Each row's caption (`app/notes.py` `channel_depth`: messages counted since
-her last run, and how far back the next run reads — 200 for the busiest
+that comes back un-excluded is removed from the page. Each row's caption (`app/notes.py` `channel_depth`: what she
+counted there, and how far back the next run reads — 200 for the busiest
 channel, 100 for the rest) is worded only there: the template uses it as a
 filter and the PUT route adds it to the bot's answer as `depth`, the same way
-the note edit route adds `origin`. Only the toggled row is redrawn, so
+the note edit route adds `origin`. How `heard` is counted depends on the bot
+(`memory_count_mode`): with `channels_counted_at` in the answer it is usable
+lines in the 6 hours before that time ("window"; `channels_counted` captions
+the list "Counted HH:MM UTC.", and a null time — not counted since the bot
+loaded — drops the count from each row); without the key it is an older
+bot's count since her last run. The bot's PUT answer doesn't say which, so
+the list carries `data-counted` and `memory.js` sends it back as `counted`,
+used for the wording only and never forwarded. Only the toggled row is redrawn, so
 excluding the busiest channel moves its deeper read elsewhere only after a
 reload. `drawSwitches()` also
 dims that list, with a hint, while memory or listening is off — dimmed, not
@@ -130,7 +137,23 @@ bot answers 503 or 404, and the button just isn't there), and
 `drawSwitches()` disables it while memory or listening is off. The caption
 about the last run is worded once, in `app/notes.py` `listen_result`
 (absolute UTC time, like the rest of the site): the template uses it as a
-filter and the GET route adds it to the bot's answer as `text`. The template only
+filter and the GET route adds it to the bot's answer as `text`. A quiet run's
+"she needs N" is the bot's `last.min_lines` (20 automatic, 5 manual); an
+older bot doesn't send it and the caption leaves it out — there is no copy
+of the bot's minimum here.
+
+The **listening report** below the channel list shows her runs over 7, 14
+or 30 days (`GET …/memory/listen/report?days=`, the bot's
+`/memory/listen/report`): model and effort, tiles (runs, lines read, notes
+kept with how many a mod edited or deleted, estimated cost, cost per kept
+note), a per-day table and the latest runs. `app/notes.py`
+`listen_report_view` words all of it, including money (`usd`, which is also
+the app's `usd` filter, moved there from `main.py` so the preview shares it):
+the page renders the view on load for 7 days, and the period select fetches
+the data route, which answers with the same view as JSON, and `memory.js`
+redraws the section from it with `textContent` (a failed fetch puts the
+select back). The section is left out when the page load's report call
+fails (older bot: 503 or a bare 404), as the "Listen now" button is. The template only
 emits each switch's `data-enabled`; `drawSwitches()` in `memory.js` writes
 badge, label and hint at load and after every change ("Paused" = listening
 on, memory off). A note's caption ("Kurisu, overheard in #x, from a message
@@ -141,9 +164,11 @@ buttons arm on the first click instead of opening a browser dialog.
 
 The preview's fetch stub answers non-GET requests with canned success, so the
 page's reactions can be looked at there; nothing is stored. "Listen now"
-answers 202, one poll still running, the next one done with a made-up result. `memory_empty` (also
-the older-bot case: no channel list, no "Listen now"), `memory_listening_off`
-(the dimmed channel list, a disabled "Listen now" and a quiet automatic run) and `usage_outdated` are the variants worth a look
+answers 202, one poll still running, the next one done with a made-up result; the report's
+period select gets `listen_report_view` output for each period. `memory_empty` (also
+the older-bot case: no channel list, no "Listen now", no report), `memory_listening_off`
+(the dimmed channel list, not counted yet, a disabled "Listen now", a quiet automatic run
+and an empty report) and `usage_outdated` are the variants worth a look
 besides the defaults. The note filter skips the channel groups
 (`.note-group:not(.channel-group)`); channel rows are `.channel-item`, not
 `.note-item`, so the note handlers never see them.

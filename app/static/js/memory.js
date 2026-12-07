@@ -246,6 +246,81 @@ function initMemory(gid) {
     if (listenRunning) startPolling();
   }
 
+  // --- Listening report -----------------------------------------------------
+  // The period select fetches the report again and redraws it from the
+  // route's answer, which comes worded (app.notes.listen_report_view): this
+  // only builds elements and sets textContent.
+  const reportDays = document.getElementById("report-days");
+  if (reportDays) {
+    const reportMessage = document.getElementById("report-message");
+    let reportRequest = 0;
+    // The period of the report on display, to go back to if a fetch fails.
+    let shownDays = reportDays.value;
+
+    function cell(row, text) {
+      const td = document.createElement("td");
+      td.textContent = text;
+      row.append(td);
+    }
+
+    function fillRows(id, items, keys) {
+      const rows = items.map((item) => {
+        const tr = document.createElement("tr");
+        for (const k of keys) cell(tr, item[k] == null ? "" : String(item[k]));
+        return tr;
+      });
+      document.getElementById(id).replaceChildren(...rows);
+    }
+
+    function drawReport(view) {
+      document.getElementById("report-head").textContent = view.head || "";
+      const tiles = (view.tiles || []).map((t) => {
+        const card = document.createElement("div");
+        card.className = "card card-sm";
+        for (const k of ["label", "value", "caption"]) {
+          const span = document.createElement("span");
+          span.className = k;
+          span.textContent = t[k] || "";
+          card.append(span);
+        }
+        return card;
+      });
+      document.getElementById("report-tiles").replaceChildren(...tiles);
+      fillRows("report-per-day", view.per_day || [], ["day", "runs", "lines", "notes", "cost"]);
+      fillRows("report-runs", view.runs || [], ["when", "via", "outcome", "read", "notes"]);
+      const empty = document.getElementById("report-empty");
+      empty.textContent = view.empty || "";
+      empty.hidden = !view.empty;
+      document.getElementById("report-content").hidden = !!view.empty;
+    }
+
+    reportDays.addEventListener("change", async () => {
+      // Only the latest choice gets drawn if answers cross.
+      const mine = ++reportRequest;
+      reportMessage.hidden = true;
+      reportDays.disabled = true;
+      let resp = null, view = null;
+      try {
+        resp = await fetch(`${base}/listen/report?days=${encodeURIComponent(reportDays.value)}`);
+        if (resp.ok && !resp.redirected) view = await resp.json();
+      } catch (e) { /* view stays null */ }
+      if (mine !== reportRequest) return;
+      reportDays.disabled = false;
+      if (view && Array.isArray(view.tiles)) {
+        drawReport(view);
+        shownDays = reportDays.value;
+        return;
+      }
+      reportDays.value = shownDays;
+      reportMessage.textContent = resp && resp.redirected
+        ? "Session expired — reload the page."
+        : resp && resp.status === 403
+          ? "You're no longer permitted to manage this server's notes."
+          : "Couldn't load the report for that period.";
+      reportMessage.hidden = false;
+    });
+  }
+
   // --- Add ----------------------------------------------------------------
   const form = document.getElementById("note-add");
   const about = document.getElementById("note-about");
@@ -383,7 +458,10 @@ function initMemory(gid) {
     try {
       say("");
       button.disabled = true;
-      const result = await send("PUT", `${base}/channels/${row.dataset.channel}`, { excluded: exclude });
+      // `counted` only picks the caption's wording (the bot's answer
+      // doesn't say how it counted); the route forwards `excluded` alone.
+      const result = await send("PUT", `${base}/channels/${row.dataset.channel}`,
+                                { excluded: exclude, counted: channels.dataset.counted });
       button.disabled = false;
       if (!succeeded(result)) return;
       const entry = result.data;

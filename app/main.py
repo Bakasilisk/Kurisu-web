@@ -29,7 +29,10 @@ from starlette.middleware.sessions import SessionMiddleware  # noqa: E402
 
 from app import auth, authz  # noqa: E402
 from app.botapi import BotAPIClient, BotAPIError  # noqa: E402
-from app.notes import channel_depth, channel_groups, listen_result, note_origin  # noqa: E402
+from app.notes import (  # noqa: E402
+    COUNT_MODES, LISTEN_REPORT_DAYS, channel_depth, channel_groups, channels_counted, listen_report_view,
+    listen_result, memory_count_mode, note_origin, usd,
+)
 
 logger = logging.getLogger("kurisu-web")
 
@@ -85,16 +88,6 @@ def _human_duration(seconds: int | float | None) -> str:
     return f"{s}s"
 
 
-def _usd(amount: float | None) -> str:
-    """Estimated cost for the usage tables: "$1.23", "<$0.01" for a non-zero
-    amount that would round to nothing, "—" when there is no price."""
-    if amount is None:
-        return "—"
-    if 0 < amount < 0.01:
-        return "<$0.01"
-    return f"${amount:,.2f}"
-
-
 def _compact(n: int | None) -> str:
     """Token counts: 950, 12.3k, 2.1M."""
     n = n or 0
@@ -144,12 +137,14 @@ app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), na
 templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 templates.env.filters["human_bytes"] = _human_bytes
 templates.env.filters["human_duration"] = _human_duration
-templates.env.filters["usd"] = _usd
+templates.env.filters["usd"] = usd  # app.notes: the listening report uses it too
 templates.env.filters["compact"] = _compact
 templates.env.filters["note_origin"] = note_origin
 templates.env.filters["channel_groups"] = channel_groups
 templates.env.filters["channel_depth"] = channel_depth
 templates.env.filters["listen_result"] = listen_result
+templates.env.filters["memory_count_mode"] = memory_count_mode
+templates.env.filters["channels_counted"] = channels_counted
 
 _ERROR_TEXT = {
     403: ("You don't have access to this server",
@@ -762,15 +757,22 @@ async def memory_page(request: Request, gid: str):
             people = [e["user"] for e in top.get("entries", []) if e["user"].get("name") != "Unknown"]
         except (BotAPIError, KeyError, TypeError):
             people = []
-    # The "Listen now" button: only where the listening switch is shown and
-    # the bot can say how its runs are going. Any failure (an older bot
-    # answers 503 or 404) just leaves the button out.
-    listen = None
+    # The "Listen now" button and the listening report: only where the
+    # listening switch is shown and the bot can say how its runs are going.
+    # Any failure (an older bot answers 503 or 404) just leaves them out.
+    listen = report = None
     if memory is not None and memory.get("listening") is not None:
-        try:
-            listen = await bot_api.listen_status(gid, request.session["user"]["id"])
-        except BotAPIError:
-            listen = None
+        uid = request.session["user"]["id"]
+        listen, report = await asyncio.gather(
+            bot_api.listen_status(gid, uid),
+            bot_api.listen_report(gid, uid, LISTEN_REPORT_DAYS[0]),
+            return_exceptions=True,
+        )
+        for result in (listen, report):
+            if isinstance(result, BaseException) and not isinstance(result, BotAPIError):
+                raise result
+        listen = None if isinstance(listen, BotAPIError) else listen
+        report = None if isinstance(report, BotAPIError) else listen_report_view(report)
     try:
         guild, switcher = await _guild_nav(bot_api, request, gid)
     except BotAPIError:
@@ -781,7 +783,8 @@ async def memory_page(request: Request, gid: str):
     return templates.TemplateResponse(
         request, "memory.html",
         _page_ctx(request, gid=gid, guild=guild, nav_active="memory", switcher=switcher,
-                  memory=memory, state=state, groups=groups, listen=listen,
+                  memory=memory, state=state, groups=groups, listen=listen, report=report,
+                  report_days=LISTEN_REPORT_DAYS,
                   people=sorted(people, key=lambda u: u["name"].casefold())),
     )
 
@@ -856,7 +859,10 @@ async def data_listen_channel_set(request: Request, gid: str, cid: str):
         status, payload = await api.listen_channel_set(gid, uid, cid, body.get("excluded"))
         if status == 200 and isinstance(payload, dict):
             # The caption under the row, worded in one place (app.notes).
-            payload = {**payload, "depth": channel_depth(payload)}
+            # The bot's answer doesn't say how it counted `heard`; the page
+            # does (`counted`, its memory_count_mode), for the wording only.
+            mode = body.get("counted") if body.get("counted") in COUNT_MODES else "since_run"
+            payload = {**payload, "depth": channel_depth(payload, mode)}
         return status, payload
 
     return await _memory_write(request, gid, f"channel={cid}", set_channel)
@@ -890,6 +896,27 @@ async def data_listen_status(request: Request, gid: str):
         # The last run's caption, worded in one place (app.notes).
         status = {**status, "text": listen_result(status["last"])}
     return JSONResponse(status)
+
+
+@app.get("/guild/{gid}/data/memory/listen/report")
+async def data_listen_report(request: Request, gid: str, days: str = ""):
+    redirect = _require_access(request, gid)
+    if redirect:
+        return redirect
+    # One of the page's choices; anything else is the first, as `period`
+    # falls back elsewhere.
+    n = int(days) if days.isdigit() and int(days) in LISTEN_REPORT_DAYS else LISTEN_REPORT_DAYS[0]
+    try:
+        report = await request.app.state.bot_api.listen_report(gid, request.session["user"]["id"], n)
+    except BotAPIError as e:
+        reason = str(e)
+        if reason == "forbidden":
+            raise HTTPException(status_code=403, detail="forbidden")
+        if reason in _MANAGER_STATES:
+            return JSONResponse({"error": reason}, status_code=503)
+        raise HTTPException(status_code=502, detail="bot API unavailable")
+    # Sent worded (app.notes.listen_report_view), as the page renders it.
+    return JSONResponse(listen_report_view(report))
 
 
 @app.post("/guild/{gid}/data/memory/notes")

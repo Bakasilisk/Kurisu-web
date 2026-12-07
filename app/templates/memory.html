@@ -55,8 +55,11 @@
   {% if memory.channels is defined %}
   {# memory.js dims the list and fills the hint while memory or listening is
      off (drawSwitches), and updates a row in place after a change. #}
-  <div id="listen-channels" class="channel-section">
+  {% set count_mode = memory | memory_count_mode %}
+  <div id="listen-channels" class="channel-section" data-counted="{{ count_mode }}">
     <h2>Channels she listens in</h2>
+    {% set counted = memory | channels_counted %}
+    {% if counted %}<p class="caption" id="channels-counted">{{ counted }}</p>{% endif %}
     <p class="caption" id="channels-hint" hidden></p>
     {% if not memory.channels %}
     <p class="empty">No channel qualifies: she only listens where everyone can read along.</p>
@@ -72,7 +75,7 @@
           <span class="channel-name">
             {% if ch.name %}#{{ ch.name }}{% else %}Deleted channel{% endif %}
             {% if g.orphan and ch.name %}<span class="caption">No longer public</span>{% endif %}
-            {% set depth = ch | channel_depth %}
+            {% set depth = ch | channel_depth(count_mode) %}
             {% if depth %}<span class="caption channel-depth">{{ depth }}</span>{% endif %}
           </span>
           {% if ch.excluded %}<span class="badge badge-neutral">Excluded</span>
@@ -85,6 +88,59 @@
       </ul>
     </section>
     {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if report %}
+  {# The listening report. Every string is worded in app.notes
+     (listen_report_view); memory.js redraws the parts below from the data
+     route's JSON when the period changes, with textContent only. #}
+  <div id="listen-report" class="channel-section">
+    <div class="charts-header">
+      <h2>Listening report</h2>
+      <label class="period-selector">Period:
+        <select id="report-days" autocomplete="off">
+          {% for d in report_days %}<option value="{{ d }}"{% if d == report.days %} selected{% endif %}>{{ d }} days</option>{% endfor %}
+        </select>
+      </label>
+    </div>
+    <p class="caption" id="report-head">{{ report.head }}</p>
+    <p class="form-message form-message-critical" id="report-message" role="status" hidden></p>
+    <p class="empty" id="report-empty"{% if not report.empty %} hidden{% endif %}>{{ report.empty }}</p>
+    <div id="report-content"{% if report.empty %} hidden{% endif %}>
+      <section class="cards" id="report-tiles">
+        {% for t in report.tiles %}
+        <div class="card card-sm">
+          <span class="label">{{ t.label }}</span>
+          <span class="value">{{ t.value }}</span>
+          <span class="caption">{{ t.caption }}</span>
+        </div>
+        {% endfor %}
+      </section>
+      <h3>Per day</h3>
+      <div class="table-scroll">
+        <table class="stat-table">
+          <thead><tr><th>Day (UTC)</th><th>Runs</th><th>Lines</th><th>Notes</th><th>Est. cost</th></tr></thead>
+          <tbody id="report-per-day">
+            {% for d in report.per_day %}
+            <tr><td>{{ d.day }}</td><td>{{ d.runs }}</td><td>{{ d.lines }}</td><td>{{ d.notes }}</td><td>{{ d.cost }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <h3>Recent runs</h3>
+      <div class="table-scroll">
+        <table class="stat-table">
+          <thead><tr><th>When</th><th>How</th><th>Outcome</th><th>Read</th><th>Notes</th></tr></thead>
+          <tbody id="report-runs">
+            {% for r in report.runs %}
+            <tr><td>{{ r.when }}</td><td>{{ r.via }}</td><td>{{ r.outcome }}</td><td>{{ r.read }}</td><td>{{ r.notes }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="caption" id="report-fates">{{ report.fates_note }}</p>
+    </div>
   </div>
   {% endif %}
 
@@ -170,7 +226,7 @@
 {% endblock %}
 {% block scripts %}
 {% if state == "ok" %}
-<script src="/static/js/memory.js?v=9"></script>
+<script src="/static/js/memory.js?v=10"></script>
 <script>initMemory("{{ guild.id }}");</script>
 {% endif %}
 {% endblock %}

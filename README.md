@@ -34,7 +34,10 @@ enforces itself (see `../Kurisu/API.md`):
   its members and lets an admin add, edit and delete them, switch the memory, and her
   listening in public channels, on or off, exclude single channels from listening, and
   start a listening run right away ("Listen now": reads the last 6 hours, at most every 15
-  minutes; the page polls until it's done and shows the result of the last run)
+  minutes; the page polls until it's done and shows the result of the last run), and
+  read a listening report for the last 7, 14 or 30 days (runs, lines read, notes kept,
+  edited or deleted, estimated cost per day and per kept note, the latest runs;
+  `GET /guild/{id}/data/memory/listen/report?days=`)
   (`PUT /guild/{id}/data/memory`, `PUT /guild/{id}/data/memory/channels/{cid}`,
   `POST /guild/{id}/data/memory/listen`, polled through its `GET`,
   `POST`/`DELETE /guild/{id}/data/memory/notes`,

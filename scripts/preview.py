@@ -38,7 +38,10 @@ except ImportError:  # pragma: no cover
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
-from app.notes import channel_depth, channel_groups, listen_result, note_origin  # noqa: E402  (needs no .env, unlike app.main)
+from app.notes import (  # noqa: E402  (needs no .env, unlike app.main)
+    LISTEN_REPORT_DAYS, channel_depth, channel_groups, channels_counted, listen_report_view, listen_result,
+    memory_count_mode, note_origin, usd,
+)
 TEMPLATES = os.path.join(REPO, "app", "templates")
 STATIC = os.path.join(REPO, "app", "static")
 OUT = os.path.join(REPO, ".preview")
@@ -84,15 +87,6 @@ def _human_duration(seconds: int | float | None) -> str:
     if m:
         return f"{m}m"
     return f"{s}s"
-
-
-def _usd(amount) -> str:
-    # Copy of app.main._usd (importing app.main needs a full .env).
-    if amount is None:
-        return "—"
-    if 0 < amount < 0.01:
-        return "<$0.01"
-    return f"${amount:,.2f}"
 
 
 def _compact(n) -> str:
@@ -281,7 +275,9 @@ def memory(empty: bool = False) -> tuple[Ctx, list]:
         chan(13, None, None, excluded=True, eligible=False),
         chan(14, "divergence-meter-gossip", "Expeditions", excluded=True, eligible=False),
     ]
-    return c(enabled=True, listening=True, note_limit=200, notes=notes, channels=channels), groups
+    # heard: usable lines in the 6 hours before channels_counted_at.
+    return c(enabled=True, listening=True, note_limit=200, notes=notes, channels=channels,
+             channels_counted_at="2026-10-09T18:40:00+00:00"), groups
 
 
 def listen_status(last=None) -> Ctx:
@@ -291,8 +287,49 @@ def listen_status(last=None) -> Ctx:
 
 # What a finished run looks like: the default page's last run, and what the
 # stub's poll answers once a "Listen now" click is done.
-LISTEN_LAST = c(outcome="ok", lines=143, channels=6, notes=1, at="2026-10-09T18:40:00+00:00", via="web")
-LISTEN_DONE = c(outcome="ok", lines=57, channels=3, notes=2, at="2026-10-10T09:15:00+00:00", via="web")
+LISTEN_LAST = c(outcome="ok", lines=143, channels=6, notes=1, at="2026-10-09T18:40:00+00:00", via="web",
+                min_lines=5, note_ids=[19])
+LISTEN_DONE = c(outcome="ok", lines=57, channels=3, notes=2, at="2026-10-10T09:15:00+00:00", via="web",
+                min_lines=5, note_ids=[22, 23])
+
+
+def listen_report(days: int = 7) -> dict:
+    """/memory/listen/report fixture (fictional numbers): automatic, web and
+    Discord runs, a quiet one, one note deleted and one edited by a mod. The
+    longer periods only add older days and runs."""
+    def run(at, via, outcome, lines, channels, notes, kept=0, edited=0, deleted=0, min_lines=20, ids=()):
+        return c(at=at, via=via, outcome=outcome, lines=lines, channels=channels, notes=notes,
+                 min_lines=min_lines, note_ids=list(ids), notes_kept=kept, notes_edited=edited,
+                 notes_deleted=deleted)
+    runs = [
+        run("2026-10-09T18:40:00+00:00", "web", "ok", 143, 6, 1, kept=1, min_lines=5, ids=[19]),
+        run("2026-10-09T12:05:00+00:00", "auto", "quiet", 3, 1, 0),
+        run("2026-10-08T21:10:00+00:00", "auto", "ok", 212, 5, 2, kept=1, deleted=1, ids=[17, 16]),
+        run("2026-10-07T15:30:00+00:00", "discord", "ok", 64, 2, 1, edited=1, min_lines=5, ids=[15]),
+        run("2026-10-06T09:00:00+00:00", "auto", "failed", 88, 3, 0),
+        run("2026-10-05T20:45:00+00:00", "auto", "ok", 175, 4, 0),
+    ]
+    per_day = [
+        c(day="2026-10-05", runs=1, lines=175, notes=0, calls=1, input=9_412, output=210, cost=0.05),
+        c(day="2026-10-06", runs=1, lines=88, notes=0, calls=1, input=4_980, output=0, cost=0.02),
+        c(day="2026-10-07", runs=1, lines=64, notes=1, calls=1, input=3_870, output=164, cost=0.02),
+        c(day="2026-10-08", runs=1, lines=212, notes=2, calls=1, input=11_204, output=301, cost=0.06),
+        c(day="2026-10-09", runs=2, lines=146, notes=1, calls=1, input=8_015, output=188, cost=0.04),
+    ]
+    if days > 7:
+        runs.append(run("2026-09-29T19:20:00+00:00", "auto", "ok", 301, 6, 3, kept=3, ids=[9, 10, 11]))
+        per_day.insert(0, c(day="2026-09-29", runs=1, lines=301, notes=3, calls=1, input=15_660,
+                            output=402, cost=0.09))
+    tot = lambda k: sum(d[k] for d in per_day)  # noqa: E731
+    kept = sum(r.notes_kept for r in runs)
+    cost = round(tot("cost"), 2)
+    return c(days=days, model="claude-fable-5-2", effort="low",
+             totals=c(runs=tot("runs"), lines=tot("lines"), notes=tot("notes"), notes_kept=kept,
+                      notes_edited=sum(r.notes_edited for r in runs),
+                      notes_deleted=sum(r.notes_deleted for r in runs),
+                      calls=tot("calls"), input=tot("input"), output=tot("output"), cost=cost,
+                      cost_per_kept_note=round(cost / kept, 4) if kept else None),
+             per_day=per_day, runs=runs)
 
 
 def pages() -> dict[str, dict]:
@@ -407,18 +444,28 @@ def pages() -> dict[str, dict]:
         # (see FETCH_STUB's "export" route below).
         "memory.html": shell(nav_active="memory", state="ok", memory=mem, groups=mem_groups,
                              listen=listen_status(LISTEN_LAST),
+                             report=listen_report_view(listen_report()), report_days=LISTEN_REPORT_DAYS,
                              people=[user(i + 1, n) for i, n in enumerate(sorted(NAMES))]),
         # Memory switched off and nothing stored: no filter, no danger zone.
-        # Also an older bot: no run status, so no "Listen now" button.
+        # Also an older bot: no run status, so no "Listen now" button and no
+        # listening report.
         "memory_empty.html": ("memory.html", shell(nav_active="memory", state="ok", memory=mem_empty,
-                                                   groups=[], people=[], listen=None)),
+                                                   groups=[], people=[], listen=None, report=None)),
         # Listening switched off: the channel list is dimmed, with a hint.
         # (memory_empty is also the bot-without-channels case: no list at all.)
+        # Not counted since the bot loaded, and an empty report.
         "memory_listening_off.html": ("memory.html", shell(
-            nav_active="memory", state="ok", memory=Ctx(mem, listening=False), groups=mem_groups,
+            nav_active="memory", state="ok", memory=Ctx(mem, listening=False, channels_counted_at=None),
+            groups=mem_groups,
             # "Listen now" disabled with its hint; the last run was a quiet automatic one.
             listen=listen_status(c(outcome="quiet", lines=3, channels=0, notes=0,
-                                   at="2026-10-09T12:05:00+00:00", via="auto")),
+                                   at="2026-10-09T12:05:00+00:00", via="auto", min_lines=20, note_ids=[])),
+            report=listen_report_view(c(days=7, model="claude-fable-5-2", effort="low",
+                                        totals=c(runs=0, lines=0, notes=0, notes_kept=0, notes_edited=0,
+                                                 notes_deleted=0, calls=0, input=0, output=0, cost=0.0,
+                                                 cost_per_kept_note=None),
+                                        per_day=[], runs=[])),
+            report_days=LISTEN_REPORT_DAYS,
             people=[user(i + 1, n) for i, n in enumerate(sorted(NAMES))])),
         "usage.html": shell(nav_active="usage", state="ok", period="month", usage=usage()),
         # What the page shows while the bot is older than this app.
@@ -537,10 +584,18 @@ FETCH_STUB = r"""
   const jsonHeaders = {get: () => "application/json"};
   const editOrigins = __EDIT_ORIGINS__;
   const listenDone = __LISTEN_DONE__;
+  // The listening report, worded by app.notes.listen_report_view per period.
+  const listenReports = __LISTEN_REPORTS__;
   window.fetch = (url, init) => {
     // memory.js's changes: nothing is stored here, the stub just answers the
     // way the bot would so the page's own reactions can be looked at.
     const method = (init && init.method) || "GET";
+    if (String(url).includes("/memory/listen/report")) {
+      const days = new URLSearchParams(String(url).split("?")[1] || "").get("days") || "7";
+      const body = listenReports[days] || listenReports["7"];
+      return Promise.resolve({ok: true, status: 200, redirected: false,
+                              headers: jsonHeaders, json: () => Promise.resolve(body)});
+    }
     if (String(url).endsWith("/memory/listen")) {
       // "Listen now": the start answers 202, the first poll still finds her
       // listening, the next one done with a made-up result.
@@ -615,6 +670,8 @@ def render(env: Environment) -> list[str]:
     # The poll's answer after a "Listen now", captioned the way the route does.
     done = {"state": "idle", "last": LISTEN_DONE, "retry_after": 900, "text": listen_result(LISTEN_DONE)}
     stub = stub.replace("__LISTEN_DONE__", json.dumps(done))
+    reports = {str(d): listen_report_view(listen_report(d)) for d in LISTEN_REPORT_DAYS}
+    stub = stub.replace("__LISTEN_REPORTS__", json.dumps(reports))
 
     for out_name, spec in pages().items():
         template_name, ctx = spec if isinstance(spec, tuple) else (out_name, spec)
@@ -717,12 +774,14 @@ def main() -> int:
     env = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=True)
     env.filters["human_bytes"] = _human_bytes
     env.filters["human_duration"] = _human_duration
-    env.filters["usd"] = _usd
+    env.filters["usd"] = usd
     env.filters["compact"] = _compact
     env.filters["note_origin"] = note_origin
     env.filters["channel_groups"] = channel_groups
     env.filters["channel_depth"] = channel_depth
     env.filters["listen_result"] = listen_result
+    env.filters["memory_count_mode"] = memory_count_mode
+    env.filters["channels_counted"] = channels_counted
     written = render(env)
     write_index(written)
     print(f"rendered {len(written)} files to {os.path.relpath(OUT, REPO)}/")
