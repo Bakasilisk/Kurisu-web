@@ -34,8 +34,9 @@ Start button disabled, no Download link) because the export card has two
 states worth eyeballing and only one of them is the template's default
 fixture — `--shots` covers both. `health.html` likewise has
 `health_degraded.html` (a failed cog with its error, no recorded start time,
-no heartbeat), since the null branches are what you'd see right after a
-deploy.
+no heartbeat, prompt checks never run), since the null branches are what you'd
+see right after a deploy, and `health_evals_running.html` (a page loaded in the
+middle of a prompt-checks run).
 
 The `-mobile` shots are not a true 390px render: headless Chrome won't make
 a window narrower than 500px, runs the page's JS at that width, and then
@@ -47,7 +48,7 @@ width, load it in a `<iframe width=390>` on a wider window instead.
 ## Checks
 
 `.venv/bin/python tests/check_web.py` runs the offline checks for the memory,
-usage, listening and tidy-up routes (fake bot API, test session secret, no
+usage, listening and tidy-up routes and the health page's prompt checks (fake bot API, test session secret, no
 `.env`: it `chdir`s into a fresh temp folder before importing `app.main`,
 whose loader reads `.env` from the working directory). GitHub Actions runs
 the same script on every push and pull request (`.github/workflows/tests.yml`,
@@ -74,7 +75,8 @@ walks.) The export card starts a background job on the bot
 running), then serves the finished CSV at `GET /guild/{id}/export.csv`.
 
 `POST /guild/{id}/data/export` was the app's first non-GET route; the memory
-page's routes (see below) are the only others. It's guarded by a
+page's routes (see below) and the health page's `POST /data/evals` (see
+"Prompt checks") are the only others. It's guarded by a
 `X-Requested-With: fetch` header check instead of a CSRF token: a custom
 header forces a CORS preflight this app never answers, so a bare cross-site
 `<form>` or blind `fetch()` can't attach it. That's on top of the session
@@ -296,6 +298,57 @@ loaded through the page's one `runBoxes` call.
 
 `.note` is taken by the design docs' demo scaffolding
 (`design/published/components/*.html`), so a note row is `.note-item`.
+
+## Prompt checks
+
+The last section of the owner-only health page (`/bot`) runs the bot's prompt
+checks: invented situations sent to Claude with the live prompts and judged by
+the bot's own code (`GET`/`POST /api/evals` on the bot, owner tier like
+`/api/health`: no `requested_by`, so this app is the only gate). It costs real
+money, so everything about it is careful. The section is left out when the page
+load's `evals` call fails (older bot: 404 or 503), as the optional sections of
+the memory page are. `app/evals.py` `evals_view` words all of it once (the
+intro, what a run costs from the bot's `requests` and how long it can take:
+"10 minutes or more" from 60 requests on, "a few minutes" below, nothing when
+the bot sent no count; the armed label, the progress "12 of 90 case runs done.", the cooldown with `_wait` like the tidy
+cooldown, the summary line with the bot's own `passed`/`total`, tokens and
+`usd` or "Cost unknown.", the `stopped` reason, one row per case with the
+failed ones first; a case that passed every run it made but made fewer than
+the run asked for gets a neutral badge and "2 of 3 runs made", since the bot
+doesn't count it as passed): the template renders it, `GET /data/evals` sends it as
+`view` next to the bot's JSON, and the preview imports it. It never raises on
+odd bot data (a page load runs it). The routes (`main.py`, after `bot_health`)
+do exactly the health page's check first (no session: login, not the owner:
+403, even a server admin); the POST then needs `X-Requested-With: fetch`, and
+forwards only `runs` (an int 1 to 5, a bool is not one) and `kinds` (a list of
+`reply`, `listen`, `tidy`, `names`) after `app.evals.evals_body_ok`; anything
+else is a 400 here, with the bot's own wording, and never reaches the bot. The
+bot's status and JSON (202, 400 `invalid runs`, 409 `busy`/`unavailable`/`early`
+with `retry_after`) pass through; a bot without it is a 503 `outdated` or
+`unavailable`. Both go through `_manager_get`/`_manager_send` (not `_get`),
+since a body that isn't JSON must be an error rather than a crash.
+
+`app/static/js/evals.js` (`initEvals()`) is the page's only script. "Run checks"
+arms on the first click (the label becomes "Send up to N requests?" for four
+seconds) and starts on the second, with an empty body: the bot's default of 3
+runs, which is what the cost sentence states, so the page has no runs or kinds
+control. It is disabled without an API key (`ready` false), while running and
+during the cooldown (`retry_after`, hidden again when it runs out). After the
+202 it polls the GET every 3s showing `view.status`; a page loaded mid-run polls
+too, and `busy` starts polling. A failed poll (no answer, 502, 503) is retried
+three times at the same spacing before it gives up, clears the stale progress and
+says to reload. A POST whose answer is lost (no answer, 502) may still have
+started the run, so the script asks the status once and polls if it is running;
+an `early` also redraws the result from that GET (a tab that missed another
+tab's run). When it turns idle the result is redrawn in
+place from `view` (not a reload: it is read-only, so a reload would refresh
+nothing but the scroll position), and a run that ends without a new result
+(compared by the result's `finished`) says so. The failures are a model's own
+words: autoescape in the template, `textContent` in the script, never
+`innerHTML`. Their rows are `<details>` (`.eval-details`, described in
+`design/published/components/table.html`). The 409/400/503 wording is in the
+script, except the cooldown caption, which it asks the server for after an
+`early`.
 
 ## Design workflow
 

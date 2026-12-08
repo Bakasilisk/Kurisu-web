@@ -236,6 +236,21 @@ class BotAPIClient:
     async def health(self) -> dict:
         return await self._get("/api/health")
 
+    async def evals(self) -> dict:
+        """The prompt checks: whether a run is going on (with its progress),
+        the last result and how long until another may start. Owner tier like
+        health: no `requested_by`, the web app enforces the owner. Read like a
+        manager call, so a non-JSON answer is an error and a bare 404 is
+        "outdated" (a bot without it), a 503 "unavailable"."""
+        return await self._manager_get("/api/evals", {})
+
+    async def evals_start(self, body: dict) -> tuple[int, dict]:
+        """Start a run of the checks (costs money). The bot answers 202 and
+        runs it in the background; its 400s (`invalid runs`, `invalid kinds`,
+        `no cases`) and 409s (`busy`, `unavailable`, `early` with
+        `retry_after`) are passed through."""
+        return await self._manager_send("POST", "/api/evals", json=body)
+
     async def guilds(self) -> list[dict]:
         return await self._get("/api/guilds")
 

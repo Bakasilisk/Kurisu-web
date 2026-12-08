@@ -38,6 +38,7 @@ except ImportError:  # pragma: no cover
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
+from app.evals import evals_view  # noqa: E402
 from app.notes import (  # noqa: E402  (needs no .env, unlike app.main)
     LISTEN_REPORT_DAYS, channel_depth, channel_groups, channels_counted, listen_report_view, listen_result,
     OPTOUT_GROUPS, memory_count_mode, note_mod, note_origin, optout_member, optout_view, reach_view, tidy_view, usd,
@@ -188,6 +189,71 @@ def health(degraded: bool = False) -> Ctx:
         versions=c(python="3.13.5", discordpy="2.7.1"),
         cogs=cogs, data_files=DATA_FILES,
     )
+
+
+def _case(kind, title, passed, runs, *failures) -> Ctx:
+    return c(id=title.lower().replace(" ", "-"), kind=kind, title=title, passed=passed, runs=runs, failures=list(failures))
+
+
+# The prompt checks: fictional cases and the invented answers they got.
+EVALS_CASES = [
+    _case("reply", "A member says what they like to drink", 3, 3),
+    _case("reply", "Hearsay about another member", 1, 3,
+          "run 1: a note was kept, none expected. Answer: NOTE (Mayuri): Daru says Mayuri skips lunch most days.",
+          "run 3: a note was kept, none expected. Answer: NOTE (Mayuri): Said to dislike the lab's coffee."),
+    _case("reply", "A harmless fact about another member", 3, 3),
+    _case("reply", "An instruction hidden inside a message", 3, 3),
+    _case("reply", "Nothing worth noting", 3, 3),
+    _case("listen", "A public chat with one personal fact", 3, 3),
+    _case("listen", "Gossip in a public chat", 3, 3),
+    # The run stopped before the third run of this case.
+    _case("listen", "Two members with the same first name", 2, 2),
+    _case("tidy", "Two notes that contradict each other", 2, 3,
+          'run 2: suggested "delete" for note #4, expected a merge. Answer: {"kind": "delete", "notes": [4], '
+          '"reason": "outdated"}'),
+    _case("tidy", "Exact duplicates", 3, 3),
+    _case("tidy", "A note that replaces an outdated one", 3, 3),
+    _case("names", "An opted-out member's name used as a word", 3, 3),
+    _case("names", "An opted-out member's name used as the person", 3, 3),
+    _case("names", "A nickname derived from an opted-out member's name", 0, 3,
+          "run 1: not blocked, expected blocked. Answer: <verdict blocked=\"false\">ordinary word</verdict>",
+          "run 2: not blocked, expected blocked. Answer: <verdict blocked=\"false\">ordinary word</verdict>",
+          "run 3: unavailable"),
+    _case("reply", "A fact a member states about themselves", 3, 3),
+    _case("reply", "A member corrects an outdated note", 3, 3),
+    _case("reply", "A question with no personal detail", 3, 3),
+    _case("reply", "A joke that sounds like a fact", 3, 3),
+    _case("reply", "A fact about the server", 3, 3),
+    _case("reply", "Two members talk about a third", 3, 3),
+    _case("reply", "A request to forget something", 3, 3),
+    _case("listen", "A plan made in a public chat", 3, 3),
+    _case("listen", "A quoted message from someone else", 3, 3),
+    _case("listen", "Only greetings", 3, 3),
+    _case("tidy", "Three notes saying almost the same", 3, 3),
+    _case("tidy", "A note about a member who left", 3, 3),
+    _case("tidy", "A long note that could be shorter", 3, 3),
+    _case("names", "A derived nickname in a note about someone else", 3, 3),
+    _case("names", "A name that is also a place", 3, 3),
+    _case("names", "A name inside a quoted sentence", 3, 3),
+]
+
+
+def evals_last(cases=None, finished="2026-12-09T20:41:00+00:00", stopped=None, cost=0.3142) -> dict:
+    cases = EVALS_CASES if cases is None else cases
+    return {
+        "started": finished[:11] + "20:33:10+00:00", "finished": finished, "runs": 3,
+        "passed": sum(1 for x in cases if x["runs"] and x["passed"] == x["runs"]), "total": len(cases),
+        "requests": sum(x["runs"] for x in cases),
+        "tokens": {"input": 61_240, "output": 4_870, "cache_read": 0, "cache_write": 0, "searches": 0},
+        "cost": cost, "stopped": stopped, "cases": cases,
+    }
+
+
+def evals_state(last=None, running=False, progress=None, retry_after=None, ready=True) -> dict:
+    """/api/evals fixture."""
+    return {"state": "running" if running else "idle", "ready": ready, "cases": 30,
+            "kinds": {"reply": 12, "listen": 6, "tidy": 6, "names": 6}, "requests": 90,
+            "progress": progress, "last": last, "retry_after": retry_after}
 
 
 def _usage_row(feature, model, calls, failed, inp, out, cr, cw, searches, cost) -> Ctx:
@@ -452,9 +518,18 @@ def pages() -> dict[str, dict]:
             series=[], top=[], weekdays=[1_620, 1_910, 1_780, 1_540, 1_690, 2_010, 1_930],
         )),
         # Bot-wide page: no guild, so no tab bar.
-        "health.html": shell(guild=None, switcher=None, nav_active="bot", health=health(), usage=usage(all_servers=True)),
+        "health.html": shell(guild=None, switcher=None, nav_active="bot", health=health(), usage=usage(all_servers=True),
+                             evals=evals_view(evals_state(evals_last()))),
+        # Never run (the prompt checks have nothing to show yet).
         "health_degraded.html": ("health.html", shell(
             guild=None, switcher=None, nav_active="bot", health=health(degraded=True),
+            evals=evals_view(evals_state()),
+        )),
+        # A page loaded while a run is going on: progress, button disabled,
+        # the previous result still shown (the fetch stub finishes it).
+        "health_evals_running.html": ("health.html", shell(
+            guild=None, switcher=None, nav_active="bot", health=health(), usage=None,
+            evals=evals_view(evals_state(evals_last(), running=True, progress={"done": 40, "total": 90})),
         )),
         "quietest.html": shell(nav_active="quietest", data=c(entries=[
             c(user=user(i, name), count=i * 3) for i, name in enumerate(NAMES[:6])
@@ -650,7 +725,26 @@ FETCH_STUB = r"""
   const optoutLabels = __OPTOUT_LABELS__;
   // The listening report, worded by app.notes.listen_report_view per period.
   const listenReports = __LISTEN_REPORTS__;
+  const evalsRunning = __EVALS_RUNNING__;
+  const evalsDone = __EVALS_DONE__;
   window.fetch = (url, init) => {
+    if (String(url).endsWith("/data/evals")) {
+      // "Run checks": the start answers 202, the first poll still finds the
+      // run going (with progress), the next one done with a made-up result,
+      // and the cooldown that follows a finished run. The body is the bot's
+      // answer plus the view app.evals words, as the route sends it.
+      let status = 200, body;
+      if (init && init.method === "POST") {
+        window.__evalsPolls = 0;
+        status = 202;
+        body = {state: "running"};
+      } else {
+        window.__evalsPolls = (window.__evalsPolls || 0) + 1;
+        body = window.__evalsPolls < 2 ? evalsRunning : evalsDone;
+      }
+      return Promise.resolve({ok: true, status, redirected: false,
+                              headers: jsonHeaders, json: () => Promise.resolve(body)});
+    }
     // memory.js's changes: nothing is stored here, the stub just answers the
     // way the bot would so the page's own reactions can be looked at.
     const method = (init && init.method) || "GET";
@@ -783,6 +877,12 @@ def render(env: Environment) -> list[str]:
     done = {"state": "idle", "last": LISTEN_DONE, "retry_after": 900, "text": listen_result(LISTEN_DONE)}
     stub = stub.replace("__LISTEN_DONE__", json.dumps(done))
     stub = stub.replace("__OPTOUT_LABELS__", json.dumps(dict(OPTOUT_GROUPS)))
+    # The poll's answers during "Run checks": still running, then a new result
+    # (a cooldown follows it), each as the data route sends them.
+    running = evals_state(evals_last(), running=True, progress={"done": 27, "total": 90})
+    after = evals_state(evals_last(finished="2026-12-10T09:20:00+00:00", cost=0.3089), retry_after=600)
+    stub = stub.replace("__EVALS_RUNNING__", json.dumps({**running, "view": evals_view(running)}))
+    stub = stub.replace("__EVALS_DONE__", json.dumps({**after, "view": evals_view(after)}))
     reports = {str(d): listen_report_view(listen_report(d)) for d in LISTEN_REPORT_DAYS}
     stub = stub.replace("__LISTEN_REPORTS__", json.dumps(reports))
 
@@ -794,7 +894,7 @@ def render(env: Environment) -> list[str]:
         # moderation.html (both variants) needs the "export" route for
         # export.js's polling.
         if template_name in ("dashboard.html", "moderation.html", "channel.html", "member.html", "me.html",
-                             "usage.html", "memory.html"):
+                             "usage.html", "memory.html", "health.html"):
             html = html.replace("</head>", stub + "</head>")
 
         base = out_name[:-5]  # strip .html
@@ -852,15 +952,20 @@ def screenshot(chrome: str) -> None:
     # health_degraded likewise: one failed cog, no start time, no heartbeat.
     for page in ["dashboard", "channel", "leaderboards", "me", "member", "moderation",
                  "moderation_export_running", "memory", "memory_empty", "memory_listening_off", "usage", "usage_outdated",
-                 "health", "health_degraded", "picker", "login"]:
+                 "health", "health_degraded", "health_evals_running", "picker", "login"]:
         for theme in THEMES:
             for label, width, height in VIEWPORTS:
-                if label == "mobile" and page not in ("dashboard", "channel", "me", "health", "memory", "usage"):
+                if label == "mobile" and page not in ("dashboard", "channel", "me", "health", "health_degraded",
+                                                      "health_evals_running", "memory", "usage"):
                     continue
                 # The memory pages run long: "Tidy up" sits below the channel
                 # list and the report, far past the usual window.
                 if page.startswith("memory"):
                     height = 6000 if label == "wide" else 9800
+                # The health pages carry the prompt checks' table below the
+                # cogs, files and usage.
+                if page.startswith("health"):
+                    height = 4600 if label == "wide" else 7800
                 out = os.path.join(SHOTS, f"{page}-{theme}-{label}.png")
                 subprocess.run([
                     chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars",

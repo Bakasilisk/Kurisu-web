@@ -84,6 +84,12 @@ enforces itself (see `../Kurisu/API.md`):
   tier (`/api/health`), which, like `self`, is enforced here: no session redirects to login,
   any other signed-in user gets a 403. Not at `/health`, which proxies and monitors take to be
   an unauthenticated liveness URL.
+  It ends with **Prompt checks**, if the bot has them (`/api/evals`, same tier, also
+  enforced here): a "Run checks" button (it arms on the first click, since a run sends up to
+  about a hundred requests to Claude, costs money and can take 10 minutes or more) starts invented situations through the bot's
+  live prompts, polls its progress and shows the last result, case by case with the reasons
+  for a failure (`GET /data/evals`, and `POST /data/evals` with `runs` 1 to 5 and `kinds`, both
+  optional, bot owner only, `X-Requested-With: fetch`). Left out for a bot that doesn't have it.
 
 No anonymous/no-login tier: every data view still requires a Discord login.
 

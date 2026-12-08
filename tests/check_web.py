@@ -75,6 +75,15 @@ class FakeBot:
         return json.loads(json.dumps(self.tidy_state))
     async def tidy_start(self, gid, uid): calls.append(("tidy_start", gid, uid)); self._gate(); return self.tidy_started
     async def tidy_action(self, gid, uid, key, action): calls.append(("tidy_action", gid, uid, key, action)); self._gate(); return self.tidy_done
+    # prompt checks (owner tier, no user id): the GET can fail on its own (an older bot)
+    evals_mode = "ok"
+    evals_state = {"state": "idle", "ready": True, "cases": 30, "kinds": {"reply": 12, "listen": 6, "tidy": 6, "names": 6}, "requests": 90, "progress": None, "last": None, "retry_after": None}
+    evals_started = (202, {"state": "running"})
+    async def evals(self):
+        calls.append(("evals",)); self._gate()
+        if self.evals_mode != "ok": raise BotAPIError(self.evals_mode)
+        return json.loads(json.dumps(self.evals_state))
+    async def evals_start(self, body): calls.append(("evals_start", body)); self._gate(); return self.evals_started
 
 signer = itsdangerous.TimestampSigner("test-secret")
 def cookie(session): return signer.sign(base64.b64encode(json.dumps(session).encode())).decode()
@@ -426,7 +435,88 @@ with TestClient(main.app, base_url="https://testserver", follow_redirects=False)
     ok(req("GET", "/bot", ADMIN).status_code == 403 and calls == [], "non-owner /bot 403, bot not asked")
     r = req("GET", "/bot", OWNER); ok(r.status_code == 200 and ("usage_all", "1") in calls and "No server (reminders)" in r.text, "owner sees all usage")
     bot.mode = "outdated"
-    r = req("GET", "/bot", OWNER); ok(r.status_code == 200 and "may need updating" in r.text, "/bot survives an old bot")
+    r = req("GET", "/bot", OWNER); ok(r.status_code == 200 and "may need updating" in r.text and 'id="evals"' not in r.text, "/bot survives an old bot")
+    # --- prompt checks on /bot: the section, its states, the routes
+    import re
+    bot.mode = "ok"
+    EV0 = dict(FakeBot.evals_state)
+    EV = lambda **k: {**EV0, **k}
+    FX = "<img src=x onerror=alert(1)>"
+    CASE = lambda kind, title, passed, runs, failures=(): {"id": title, "kind": kind, "title": title, "passed": passed, "runs": runs, "failures": list(failures)}
+    LAST = {"started": "2026-12-07T09:50:00+00:00", "finished": "2026-12-07T10:02:00+00:00", "runs": 3, "passed": 2, "total": 4, "requests": 11,
+            "tokens": {"input": 12345, "output": 678, "cache_read": 0, "cache_write": 0, "searches": 0}, "cost": 0.4213, "stopped": None,
+            "cases": [CASE("reply", "Fact about herself", 3, 3), CASE("tidy", "Merge, not delete", 1, 3, ["run 1: suggested delete. Answer: " + FX, "run 3: no suggestion. Answer: none"]),
+                      CASE("names", "Everyday word", 3, 3), CASE("listen", "Namesake", 1, 2, ["run 2: " + FX]), CASE("reply", "Stopped early", 2, 2)]}
+    button = lambda t: re.search(r'<button[^>]*id="evals-start"[^>]*>[^<]*</button>', t).group(0)
+    FakeBot.evals_state = EV(); calls.clear()
+    r = req("GET", "/bot", OWNER); t = r.text; b = button(t)
+    ok(r.status_code == 200 and ("evals",) in calls and "<h2>Prompt checks</h2>" in t and t.index("AI usage") < t.index("Prompt checks"), "evals: section on the owner's health page, after the usage")
+    ok("disabled" not in b and b.endswith(">Run checks</button>") and 'data-armed="Send up to 90 requests?"' in t and 'data-state="idle"' in t and 'data-retry-after="0"' in t and 'data-ready="true"' in t, f"evals: never run: the attributes evals.js reads, button enabled {b}")
+    ok("A run costs real money: it sends at most 90 requests to Claude (3 runs of each of 30 cases) and can take 10 minutes or more." in t and "invented situations to Claude with the prompts the bot is using now" in t and "The checks have not been run yet." in t and 'id="evals-last" hidden' in t, "evals: what it is, what it costs, never run: one line")
+    ok("/static/js/evals.js" in t and "initEvals()" in t and t.index('id="evals"') < t.index("/static/js/evals.js"), "evals: script loaded with the section")
+    r = req("GET", "/bot", ADMIN); ok(r.status_code == 403 and "evals.js" not in r.text, "evals: not on a non-owner's page")
+    FakeBot.evals_state = EV(ready=False); t = req("GET", "/bot", OWNER).text
+    ok("disabled" in button(t) and 'data-ready="false"' in t and "Checks need an API key for Claude, and the bot has none." in t, "evals: no API key: disabled, and says so")
+    FakeBot.evals_state = EV(retry_after=600, last=LAST); t = req("GET", "/bot", OWNER).text
+    ok("disabled" in button(t) and 'data-retry-after="600"' in t and '<span class="caption" id="evals-cooldown">The next run is possible in about 10 minutes.</span>' in t, "evals: cooldown: disabled, says when it is possible again")
+    FakeBot.evals_state = EV(state="running", progress={"done": 12, "total": 90}, retry_after=None); t = req("GET", "/bot", OWNER).text; b = button(t)
+    ok("disabled" in b and b.endswith(">Running…</button>") and 'data-state="running"' in t and ">12 of 90 case runs done.</span>" in t, "evals: running: progress, button disabled")
+    FakeBot.evals_state = EV(state="running", progress=None); t = req("GET", "/bot", OWNER).text
+    ok("Claude is answering the cases. This can take 10 minutes or more." in t and "disabled" in button(t), "evals: running without progress yet")
+    FakeBot.evals_state = EV(last=LAST, retry_after=300); r = req("GET", "/bot", OWNER); t = r.text
+    sec = t.split('id="evals-last"')[1]
+    ok("Last run 2026-12-07 10:02 UTC: 2 of 4 cases passed (3 runs each). 11 requests sent, 12,345 tokens in and 678 out. Estimated cost $0.42." in t and 'id="evals-never" hidden' in t and 'id="evals-stopped" hidden' in t, "evals: finished: the summary line")
+    ok(sec.index("Merge, not delete") < sec.index("Namesake") < sec.index("Fact about herself") < sec.index("Everyday word"), "evals: failed cases first, the bot's order otherwise")
+    ok('<span class="badge badge-good">3/3</span>' in t and '<span class="badge badge-critical">1/3</span>' in t and '<span class="badge badge-critical">1/2</span> <span class="caption">2 of 3 runs made</span>' in t and '<span class="badge badge-neutral">2/2</span> <span class="caption">2 of 3 runs made</span>' in t, "evals: results as badges; a case with fewer runs says so")
+    ok(FX not in t and t.count("&lt;img src=x onerror=alert(1)&gt;") == 2 and "<summary>2 failures</summary>" in t and "<summary>1 failure</summary>" in t and t.count('class="eval-failures"') == 2, "evals: a model's answer in a failure is escaped; failures in expandable rows")
+    FakeBot.evals_state = EV(last={**LAST, "cost": None, "stopped": "no key or the API is down", "cases": []}); t = req("GET", "/bot", OWNER).text
+    ok("Cost unknown." in t and "Estimated cost" not in t.split('id="evals-summary"')[1].split("</p>")[0] and ">Stopped early: no key or the API is down.</p>" in t and 'id="evals-stopped" hidden' not in t, "evals: unknown cost, why it stopped")
+    for odd in ({"state": "running", "ready": "yes", "cases": "x", "requests": True, "progress": "no", "last": {"cases": "x", "tokens": [], "cost": "free", "passed": "5", "stopped": 5}, "retry_after": "soon"},
+                {"last": {"cases": [None, 1, {"kind": 5, "title": None, "id": None, "passed": True, "runs": "3", "failures": "x"}, {"kind": "tidy", "title": "T", "passed": 0, "runs": 1, "failures": [None, 7, FX]}], "cost": float("nan"), "tokens": {"input": "x"}}},
+                {"last": "junk", "progress": {"done": "x"}, "retry_after": -5}, {"last": []}, {}):
+        FakeBot.evals_state = odd; r = req("GET", "/bot", OWNER)
+        ok(r.status_code == 200 and FX not in r.text and "Cogs loaded" in r.text, f"evals: junk from the bot can't break the page {str(odd)[:60]}")
+    for mode in ("outdated", "unavailable", "forbidden", "boom"):
+        FakeBot.evals_mode = mode; r = req("GET", "/bot", OWNER)
+        ok(r.status_code == 200 and 'id="evals"' not in r.text and "evals.js" not in r.text and "Cogs loaded" in r.text, f"evals: call fails ({mode}): page without the section")
+    FakeBot.evals_mode = "ok"; FakeBot.evals_state = EV(); calls.clear()
+    # the data routes: owner session exactly like /bot, X-Requested-With on the POST
+    for method, body in (("GET", None), ("POST", {"runs": 3})):
+        r = req(method, "/data/evals", None, F, body); ok(r.status_code in (302, 307) and r.headers["location"] == "/login", f"evals {method}: anon -> login")
+        ok(req(method, "/data/evals", MEMBER, F, body).status_code == 403 and req(method, "/data/evals", ADMIN, F, body).status_code == 403, f"evals {method}: a non-owner, even a server admin: 403")
+    ok(req("POST", "/data/evals", OWNER, None, {"runs": 3}).status_code == 400 and req("POST", "/data/evals", OWNER, {"X-Requested-With": "xhr"}, {}).status_code == 400, "evals POST: without X-Requested-With: fetch: 400")
+    ok(req("POST", "/data/evals", None, None).status_code in (302, 307) and req("POST", "/data/evals", ADMIN, None).status_code == 403, "evals POST: access is checked before the header")
+    ok(calls == [], f"evals: refused requests never reached the bot: {calls}")
+    r = req("GET", "/data/evals?requested_by=1", OWNER); d = r.json()
+    ok(r.status_code == 200 and calls == [("evals",)] and all(d[k] == FakeBot.evals_state[k] for k in FakeBot.evals_state) and d["view"]["state"] == "idle" and d["view"]["cost"].startswith("A run costs real money"), f"evals GET: the bot's answer plus the view {sorted(d)}")
+    FakeBot.evals_state = EV(state="running", progress={"done": 12, "total": 90}); d = req("GET", "/data/evals", OWNER).json()
+    ok(d["state"] == "running" and d["view"]["status"] == "12 of 90 case runs done." and d["view"]["blocked"] is True, "evals GET: progress worded in the view")
+    FakeBot.evals_state = EV(last=LAST, retry_after=120); d = req("GET", "/data/evals", OWNER).json()
+    ok(d["view"]["last"]["summary"].startswith("Last run 2026-12-07 10:02 UTC: 2 of 4 cases passed") and d["view"]["last"]["cases"][0]["failures"][0].endswith(FX) and d["view"]["cooldown"] == "The next run is possible in about 2 minutes.", "evals GET: the result and the cooldown as the page words them (the model's text raw, for textContent)")
+    FakeBot.evals_state = EV(); calls.clear()
+    r = req("POST", "/data/evals", OWNER, F); ok(r.status_code == 202 and r.json() == {"state": "running"} and calls == [("evals_start", {})], f"evals POST: no body: 202 passed through, bot's defaults {calls}")
+    calls.clear(); r = req("POST", "/data/evals", OWNER, F, {}); ok(r.status_code == 202 and calls == [("evals_start", {})], "evals POST: empty object")
+    calls.clear(); r = req("POST", "/data/evals?runs=5", OWNER, F, {"runs": 5, "kinds": ["reply", "names"], "requested_by": "1", "junk": 1}); ok(r.status_code == 202 and calls == [("evals_start", {"runs": 5, "kinds": ["reply", "names"]})], f"evals POST: only runs and kinds forwarded {calls}")
+    calls.clear(); req("POST", "/data/evals", OWNER, F, {"kinds": []}); req("POST", "/data/evals", OWNER, F, {"runs": 1}); ok(calls == [("evals_start", {"kinds": []}), ("evals_start", {"runs": 1})], "evals POST: each key on its own; an empty list is the bot's to judge")
+    calls.clear()
+    for body, why in (({"runs": "3"}, "invalid runs"), ({"runs": True}, "invalid runs"), ({"runs": 0}, "invalid runs"), ({"runs": 6}, "invalid runs"), ({"runs": 2.5}, "invalid runs"), ({"runs": None}, "invalid runs"), ({"runs": [3]}, "invalid runs"),
+                      ({"kinds": "reply"}, "invalid kinds"), ({"kinds": ["reply", "x"]}, "invalid kinds"), ({"kinds": [1]}, "invalid kinds"), ({"kinds": None}, "invalid kinds"), ({"kinds": {"reply": 1}}, "invalid kinds"), ({"kinds": ["Reply"]}, "invalid kinds"),
+                      ([1], "invalid json"), ("reply", "invalid json")):
+        r = req("POST", "/data/evals", OWNER, F, body)
+        ok(r.status_code == 400 and r.json() == {"error": why}, f"evals POST: {body!r} -> 400 {why} ({r.status_code} {r.text})")
+    for raw in (b"{nope", b"null", b"[", b'{"runs": 3,}'):
+        client.cookies.clear(); client.cookies.set("session", cookie(OWNER))
+        r = client.request("POST", "/data/evals", headers={**F, "Content-Type": "application/json"}, content=raw); ok(r.status_code == 400 and r.json() == {"error": "invalid json"}, f"evals POST: body {raw!r} -> 400 invalid json")
+    ok(calls == [], f"evals POST: a bad body never reached the bot: {calls}")
+    for answer in ((409, {"error": "busy"}), (409, {"error": "unavailable"}), (409, {"error": "early", "retry_after": 540}), (400, {"error": "no cases"}), (400, {"error": "invalid kinds"})):
+        FakeBot.evals_started = answer; r = req("POST", "/data/evals", OWNER, F, {}); ok((r.status_code, r.json()) == answer, f"evals POST: {answer} passed through")
+    FakeBot.evals_started = (202, {"state": "running"})
+    for mode, status, payload in (("outdated", 503, {"error": "outdated"}), ("unavailable", 503, {"error": "unavailable"}), ("boom", 502, None)):
+        bot.mode = mode
+        r = req("POST", "/data/evals", OWNER, F, {}); g = req("GET", "/data/evals", OWNER)
+        ok(r.status_code == status == g.status_code and (payload is None or (r.json() == payload and g.json() == payload)), f"evals: bot {mode}: POST and GET {r.status_code} {g.status_code}")
+    bot.mode = "ok"; FakeBot.evals_mode = "outdated"; ok(req("GET", "/data/evals", OWNER).json() == {"error": "outdated"}, "evals GET: only the checks missing: 503 outdated")
+    FakeBot.evals_mode = "ok"; FakeBot.evals_state = EV()
 real_edit = FakeBot.note_edit
 async def good_edit(self, gid, uid, nid, text): return 200, {"id": nid, "text": text, "source": "mod", "by": {"id": uid, "name": "Mod"}, "channel": {"id": "9", "name": "general"}, "ts": "2026-12-07T10:00:00+00:00"}
 FakeBot.note_edit = good_edit
@@ -523,5 +613,22 @@ ok([N.tidy_status({"retry_after": s, "outcome": "ok"}) for s in (1, 3600, 7300)]
 ok(N.tidy_key_ok("0123456789ABCDEF") and not N.tidy_key_ok("0123456789abcdef\n") and not N.tidy_key_ok(None), "tidy key shape")
 _hers = {"source": "auto", "by": {"name": "Rin"}, "ts": "2026-12-01T10:00:00+00:00", "mod": {"by": {"name": "Mayu"}, "at": "2026-12-07T23:30:00+01:00"}}
 ok(NO(_hers) == "Kurisu, from a message by Rin · 2026-12-01 · adjusted 2026-12-07" and NO({**_hers, "source": "mod"}) == "Entered by Rin · 2026-12-01" and NO({**_hers, "mod": {"at": "x"}}) == NO({**_hers, "mod": "x"}) == NO({**_hers, "mod": None}) == "Kurisu, from a message by Rin · 2026-12-01", "caption says when a mod adjusted her note, in UTC; not for a mod's own note or a bad value")
+# --- prompt checks wording (app.evals)
+from app import evals as E
+ok(E.evals_view(None) is None and E.evals_view([]) is None and E.evals_view("x") is None, "evals view: nothing usable, no section")
+v = E.evals_view({})
+ok(v["state"] == "idle" and v["ready"] is False and v["blocked"] and v["last"] is None and v["cost"] == "A run costs real money: it sends a request to Claude for every run of every case." and v["armed"] == "Run the checks? It costs money." and v["cooldown"] == "", f"evals view: an empty answer still words everything {v}")
+v = E.evals_view({"state": "idle", "ready": True, "requests": 90, "cases": 30, "retry_after": 1})
+ok(v["blocked"] and v["cooldown"] == "The next run is possible in about 1 minute." and E.evals_view({"ready": True, "retry_after": 0})["blocked"] is False and E.evals_view({"ready": True, "state": "running", "retry_after": 600})["cooldown"] == "", "evals view: blocked by a cooldown; none while running")
+ok(all(E.evals_body_ok(b) is None for b in ({}, {"runs": 1}, {"runs": 5}, {"kinds": list(E.EVALS_KINDS)}, {"runs": 3, "kinds": ["tidy"], "other": 1})) and E.evals_body_ok({"runs": 5.0}) == "invalid runs" and E.evals_body_ok(5) == "invalid json", "evals body: the bounds")
+c = E.evals_view({"last": {"cases": [{"kind": "reply", "title": "T", "passed": 0, "runs": 0}, {"kind": "reply", "title": "U", "passed": 2, "runs": 2}, {"kind": "names", "title": "V", "passed": 0, "runs": 2, "failures": ["a"]}], "runs": 3, "passed": 1, "total": 3, "requests": 1, "cost": 0.004}})["last"]
+ok([(x["title"], x["result"], x["badge"], x["note"]) for x in c["cases"]] == [("V", "0/2", "badge-critical", "2 of 3 runs made"), ("U", "2/2", "badge-neutral", "2 of 3 runs made"), ("T", "Not run", "badge-neutral", "")] and "1 of 3 cases passed (3 runs each). 1 request sent, 0 tokens in and 0 out. Estimated cost <$0.01." in c["summary"], f"evals view: failed first, not run last, from the bot's own totals {c}")
+ok(E.evals_view({"requests": 90})["cost"].endswith("and can take 10 minutes or more.") and E.evals_view({"requests": 59})["cost"].endswith("and can take a few minutes.") and E.evals_view({"requests": 90})["started"] == "The checks have started. This can take 10 minutes or more." and E.evals_view({})["started"] == "The checks have started." and "can take" not in E.evals_view({})["cost"]
+   and E.evals_view({"state": "running", "requests": 90})["status"] == "Claude is answering the cases. This can take 10 minutes or more." and E.evals_view({"state": "running", "requests": 20, "progress": {"done": 1, "total": 20}})["status"] == "1 of 20 case runs done.", "evals view: how long a run can take comes from the request count, none invented without it")
+sh = lambda cs, runs=3: E.evals_view({"last": {"runs": runs, "cases": cs}})["last"]["cases"]
+ok([(x["result"], x["badge"], x["note"]) for x in sh([{"kind": "tidy", "title": "A", "passed": 1, "runs": 1}, {"kind": "tidy", "title": "B", "passed": 3, "runs": 3}, {"kind": "tidy", "title": "C", "passed": 0, "runs": 2}])] == [("0/2", "badge-critical", "2 of 3 runs made"), ("1/1", "badge-neutral", "1 of 3 runs made"), ("3/3", "badge-good", "")]
+   and sh([{"kind": "tidy", "title": "A", "passed": 2, "runs": 2}], runs=0)[0]["badge"] == "badge-good", "evals view: all it ran passed but fewer runs than asked: neutral, not green (the bot doesn't count it); failed first, then those; unknown runs asked: no judgement")
+long = E.evals_view({"last": {"cases": [{"kind": "tidy", "title": "T", "passed": 0, "runs": 1, "failures": ["x" * 5000]}]}})["last"]["cases"][0]["failures"][0]
+ok(len(long) == 1001 and long.endswith("…"), "evals view: a failure longer than the bot should send is cut")
 print(f"{n - fails}/{n} ok")
 sys.exit(1 if fails else 0)

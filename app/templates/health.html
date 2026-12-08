@@ -103,4 +103,58 @@
   {% endif %}
   {% endif %}
 </section>
+
+{% if evals %}
+{# Prompt checks, only when the bot has them. Every string is worded in
+   app.evals (evals_view); evals.js starts a run, polls until it is done and
+   redraws #evals-result from the data route's JSON, with textContent. The
+   failures are a model's own words: autoescaped here, textContent there. #}
+<section class="section" id="evals" data-state="{{ evals.state }}" data-ready="{{ 'true' if evals.ready else 'false' }}"
+         data-retry-after="{{ evals.retry_after }}" data-label="{{ evals.label }}" data-running="{{ evals.running_label }}" data-armed="{{ evals.armed }}" data-started="{{ evals.started }}"
+         data-stamp="{{ evals.last.stamp if evals.last else '' }}">
+  <h2>Prompt checks</h2>
+  <p class="empty">{{ evals.intro }}</p>
+  <p class="empty">{{ evals.cost }}</p>
+  <div class="memory-bar">
+    <button type="button" class="button button-quiet button-sm" id="evals-start"{% if evals.blocked %} disabled{% endif %}>{{ evals.running_label if evals.state == "running" else evals.label }}</button>
+    <span class="caption" id="evals-status">{{ evals.status }}</span>
+    <span class="caption" id="evals-cooldown"{% if not evals.cooldown %} hidden{% endif %}>{{ evals.cooldown }}</span>
+  </div>
+  <p class="form-message" id="evals-message" role="status" hidden></p>
+  <div id="evals-result">
+    <p class="empty" id="evals-never"{% if evals.last %} hidden{% endif %}>{{ evals.never }}</p>
+    <div id="evals-last"{% if not evals.last %} hidden{% endif %}>
+      <p class="empty" id="evals-summary">{{ evals.last.summary if evals.last }}</p>
+      <p class="form-message form-message-warning" id="evals-stopped"{% if not (evals.last and evals.last.stopped) %} hidden{% endif %}>{{ evals.last.stopped if evals.last }}</p>
+      <div class="table-scroll">
+        <table class="stat-table">
+          <thead><tr><th>Kind</th><th>Case</th><th>Result</th></tr></thead>
+          <tbody id="evals-cases">
+            {% for c in (evals.last.cases if evals.last else []) %}
+            <tr class="eval-case{% if c.failures %} eval-case-failed{% endif %}">
+              <td>{{ c.kind }}</td>
+              <td>{{ c.title }}</td>
+              <td><span class="badge {{ c.badge }}">{{ c.result }}</span>{% if c.note %} <span class="caption">{{ c.note }}</span>{% endif %}</td>
+            </tr>
+            {% if c.failures %}
+            <tr class="eval-failures"><td colspan="3"><details class="eval-details">
+              <summary>{{ c.failures_label }}</summary>
+              <ul>{% for f in c.failures %}<li>{{ f }}</li>{% endfor %}</ul>
+            </details></td></tr>
+            {% endif %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if evals %}
+<script src="/static/js/evals.js?v=1"></script>
+<script>initEvals();</script>
+{% endif %}
 {% endblock %}

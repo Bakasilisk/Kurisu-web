@@ -1474,6 +1474,35 @@ table.heatmap td:hover {
   color: var(--critical-text);
   overflow-wrap: anywhere;
 }
+/* Prompt checks on the bot health page: a failed case's reasons sit in a
+   <details> row right under the case. The text is a model's own answer, so it
+   wraps anywhere, and the case row drops its rule so the pair reads as one. */
+table.stat-table tr.eval-case-failed td {
+  border-bottom: none;
+}
+table.stat-table tr.eval-failures td {
+  padding-top: 0;
+}
+table.stat-table tr.eval-case .caption {
+  display: block;
+}
+.eval-details summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: .85rem;
+  font-weight: 550;
+}
+.eval-details ul {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-4);
+}
+.eval-details li {
+  margin-bottom: var(--space-2);
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .8rem;
+  overflow-wrap: anywhere;
+}
 /* In-content links: member names in tables (moderation warnings) and in the
    quietest ranked list. Without this they fall back to the browser's default
    blue, which is close to unreadable on the dark surface. */

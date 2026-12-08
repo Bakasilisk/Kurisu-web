@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import os
 
@@ -29,6 +30,7 @@ from starlette.middleware.sessions import SessionMiddleware  # noqa: E402
 
 from app import auth, authz  # noqa: E402
 from app.botapi import BotAPIClient, BotAPIError  # noqa: E402
+from app.evals import evals_body_ok, evals_view  # noqa: E402
 from app.notes import (  # noqa: E402
     COUNT_MODES, LISTEN_REPORT_DAYS, channel_depth, channel_groups, channels_counted, digits_ok, listen_report_view,
     listen_result, memory_count_mode, note_mod, note_origin, optout_member, optout_names_ok, optout_view, reach_view,
@@ -615,9 +617,78 @@ async def bot_health(request: Request):
     except BotAPIError as e:
         usage = None
         logger.info("bot health: no LLM usage (%s)", e)
+    # The "Prompt checks" section, left out the same way when the bot has no
+    # such endpoint (older bot: 404 or 503).
+    try:
+        evals = evals_view(await bot_api.evals())
+    except BotAPIError as e:
+        evals = None
+        logger.info("bot health: no prompt checks (%s)", e)
     return templates.TemplateResponse(
-        request, "health.html", _page_ctx(request, nav_active="bot", health=health, usage=usage)
+        request, "health.html", _page_ctx(request, nav_active="bot", health=health, usage=usage, evals=evals)
     )
+
+
+# --- Prompt checks (the bot health page's last section) -----------------------
+# Owner tier like /bot itself: the bot trusts this app to enforce it, so both
+# routes run the same check as bot_health, before anything else. The POST also
+# carries the X-Requested-With check that stands in for a CSRF token (see the
+# export start route), and costs the bot real money, so it forwards only what
+# it has validated. Everything but the status line is the bot's JSON.
+
+def _evals_gate(request: Request) -> RedirectResponse | None:
+    if request.session.get("user") is None:
+        return RedirectResponse("/login")
+    if not authz.is_owner(request):
+        raise HTTPException(status_code=403, detail="forbidden")
+    return None
+
+
+def _evals_failure(e: BotAPIError) -> JSONResponse:
+    """A bot without the checks (404 -> "outdated", 503 -> "unavailable") is a
+    503 the page words; anything else is a 502."""
+    reason = str(e)
+    if reason in _MANAGER_STATES:
+        return JSONResponse({"error": reason}, status_code=503)
+    raise HTTPException(status_code=502, detail="bot API unavailable")
+
+
+@app.get("/data/evals")
+async def data_evals_status(request: Request):
+    redirect = _evals_gate(request)
+    if redirect:
+        return redirect
+    try:
+        state = await request.app.state.bot_api.evals()
+    except BotAPIError as e:
+        return _evals_failure(e)
+    # The bot's answer plus the section as the page words it (app.evals).
+    return JSONResponse({**state, "view": evals_view(state)})
+
+
+@app.post("/data/evals")
+async def data_evals_start(request: Request):
+    redirect = _evals_gate(request)
+    if redirect:
+        return redirect
+    if request.headers.get("x-requested-with") != "fetch":
+        raise HTTPException(status_code=400, detail="bad request")
+    raw = (await request.body()).strip()
+    try:
+        body = json.loads(raw) if raw else {}
+    except ValueError:
+        body = None
+    bad = evals_body_ok(body)
+    if bad:
+        return JSONResponse({"error": bad}, status_code=400)
+    # Only `runs` and `kinds` go on, as validated; the bot has defaults.
+    send = {k: body[k] for k in ("runs", "kinds") if k in body}
+    try:
+        status, payload = await request.app.state.bot_api.evals_start(send)
+    except BotAPIError as e:
+        return _evals_failure(e)
+    logger.info("evals start | user=%s status=%s", request.session["user"]["id"], status)
+    return JSONResponse(payload, status_code=status)
 
 
 @app.get("/guild/{gid}/quietest")

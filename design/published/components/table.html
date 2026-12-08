@@ -68,6 +68,22 @@
 </div>
 <p class="note">Key/value tables stay at their natural width — stretched to the full 1100px column, a label and its value drift to opposite edges and stop reading as a pair. Row-header cells drop the uppercase tracking via <code>tr:has(td) &gt; th</code>, since that treatment shouts on a long label like "Reactions given/received". Engines without <code>:has()</code> keep the uppercase form.</p>
 
+<div class="demo-head">Case results</div>
+<div class="panel">
+  <table class="stat-table">
+    <thead><tr><th>Kind</th><th>Case</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr class="eval-case eval-case-failed"><td>Reply</td><td>Hearsay about another member</td><td><span class="badge badge-critical">1/3</span></td></tr>
+      <tr class="eval-failures"><td colspan="3"><details class="eval-details">
+        <summary>2 failures</summary>
+        <ul><li>run 2: a note was taken, none expected. Answer: NOTE about Rin: sometimes late</li></ul>
+      </details></td></tr>
+      <tr class="eval-case"><td>Tidy</td><td>Two notes that contradict each other</td><td><span class="badge badge-good">3/3</span></td></tr>
+    </tbody>
+  </table>
+</div>
+<p class="note">The bot health page's "Prompt checks" lists one row per case (<code>.eval-case</code>) with its result as a badge: <code>.badge-good</code> when every run passed, <code>.badge-critical</code> when one failed. A failed case is followed by an <code>.eval-failures</code> row holding a <code>&lt;details&gt;</code> (<code>.eval-details</code>): the <code>&lt;summary&gt;</code> is a 0.85rem <code>--accent</code> link-like line, and the reasons are a list in 0.8rem monospace and <code>--text-secondary</code> that wraps anywhere, because they quote the model's own answer. A case with fewer runs than the run asked for carries a <code>.caption</code> under its badge ("2 of 3 runs made"). The failed case row drops its bottom rule (<code>.eval-case-failed</code>) and the details row its top padding, so the pair reads as one.</p>
+
 <div class="demo-head">Activity heatmap</div>
 <div class="panel" style="max-width:520px">
   <h2>Activity</h2>
