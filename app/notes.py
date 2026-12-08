@@ -9,7 +9,8 @@ def note_origin(note: dict) -> str:
     """Where a note comes from, as the caption under it. A note with a
     `channel` was overheard there; a mod's edit makes it "entered by" but
     keeps the channel. The channel's name is missing once it is deleted, the
-    date for a note whose stored time is unusable."""
+    date for a note whose stored time is unusable. A note of hers that a
+    moderator adjusted since says when."""
     by = (note.get("by") or {}).get("name") or "Unknown"
     channel = note.get("channel")
     where = f" in #{channel['name']}" if channel and channel.get("name") else ""
@@ -20,7 +21,66 @@ def note_origin(note: dict) -> str:
     else:
         text = f"Kurisu, from a message by {by}"
     ts = note.get("ts")
-    return f"{text} · {ts[:10]}" if isinstance(ts, str) and ts else text
+    text = f"{text} · {ts[:10]}" if isinstance(ts, str) and ts else text
+    # The badge names the moderator (note_mod); the day goes here, where a
+    # touch screen can read it too. A mod's own note already has its date.
+    state = _mod_state(note) if note.get("source") != "mod" and isinstance(note.get("mod"), dict) else None
+    if state and state["when"]:
+        day = f"{state['when']:%Y-%m-%d}"
+        text += f" · adjusted {day}" if state["stands"] else f" · replaced a moderator's edit from {day}"
+    return text
+
+
+def _name(user) -> str:
+    """A moderator's name for note_mod; "a moderator" when the bot can't
+    name them."""
+    name = user.get("name") if isinstance(user, dict) else None
+    return name if isinstance(name, str) and name and name != "Unknown" else "a moderator"
+
+
+def _known(user) -> bool:
+    """A user object the bot sent with something in it (an id or a name)."""
+    return isinstance(user, dict) and bool(user.get("id") or user.get("name"))
+
+
+def _mod_state(note) -> dict | None:
+    """Who last entered, edited or approved a note's text as a moderator,
+    when (None if unusable), and whether that text still stands. From the
+    bot's `mod` (`by`, `at`), kept even after Kurisu replaced the text (then
+    the note isn't the mod's and its `ts` is newer than `at`); for a note
+    entered by a mod without one (an older bot, or a note from before the
+    field), its `by` and `ts`. None for a note no mod touched, and for a
+    `mod` with neither a usable `by` (id or name) nor a usable `at`."""
+    if not isinstance(note, dict):
+        return None
+    mod = note.get("mod")
+    own = note.get("source") == "mod"
+    if isinstance(mod, dict) and (_known(mod.get("by")) or _parse_utc(mod.get("at"))):
+        by, when = mod.get("by"), _parse_utc(mod.get("at"))
+    elif own:
+        by, when = note.get("by"), _parse_utc(note.get("ts"))
+    else:
+        return None
+    ts = _parse_utc(note.get("ts"))
+    stands = own or when is None or ts is None or when >= ts
+    return {"name": _name(by), "when": when, "stands": stands}
+
+
+def note_mod(note: dict) -> dict | None:
+    """The moderator badge on a note's row, or None (see _mod_state): "Edited
+    by Mayu" with a brand edge on the row (`edge`) while the mod's text
+    stands, "Earlier edited by Mayu" without the edge once Kurisu replaced
+    it; the tooltip ("Adjusted by Mayu on 2026-12-07.") has the date. The
+    template uses it as a filter and the edit route adds it to the bot's
+    answer as `mod_mark`, from which memory.js redraws badge and edge."""
+    state = _mod_state(note)
+    if state is None:
+        return None
+    name, when = state["name"], state["when"]
+    on = f" on {when:%Y-%m-%d}" if when else ""
+    if state["stands"]:
+        return {"badge": f"Edited by {name}", "title": f"Adjusted by {name}{on}.", "edge": True}
+    return {"badge": f"Earlier edited by {name}", "title": f"Adjusted by {name}{on}, replaced since.", "edge": False}
 
 
 def channel_groups(channels: list[dict]) -> list[dict]:
@@ -112,11 +172,12 @@ def _parse_utc(at) -> datetime | None:
         return None
     try:
         when = datetime.fromisoformat(at)
-    except ValueError:
+        if when.tzinfo is None:
+            return when.replace(tzinfo=timezone.utc)
+        # A time at the ends of the calendar can't be moved to UTC.
+        return when.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
         return None
-    if when.tzinfo is None:
-        return when.replace(tzinfo=timezone.utc)
-    return when.astimezone(timezone.utc)
 
 
 def _utc_minute(at) -> str:
@@ -271,6 +332,66 @@ def listen_report_view(report: dict) -> dict:
         "empty": "" if _int(totals.get("runs")) or runs else "No runs in this period.",
         "fates_note": "Kept: still there as an overheard note. Edited: a mod changed it. Deleted: gone.",
     }
+
+
+# --- How much of the notes fits ------------------------------------------
+# The bot's `reach` (in its memory answer): how many characters of notes fit
+# into one request (`ceiling`), and how big the server's notes (`server`),
+# the biggest one member's conversation can need (`largest`) and all of them
+# (`all`) are. Past the ceiling the newest notes go along and the oldest are
+# left out; nothing is deleted.
+_REACH_KEYS = ("ceiling", "server", "largest", "all", "notes", "review_reads")
+
+
+def _percent(part: int, whole: int) -> int:
+    """part/whole as a whole percentage, half rounded up."""
+    return (part * 200 + whole) // (whole * 2)
+
+
+def reach_view(reach, tidy: bool = True) -> dict | None:
+    """The line above the note list about how much of the notes fits into a
+    conversation, or None when there is nothing to say: no `reach` (an older
+    bot), unusable values, or everything comfortably fits. `severity` is
+    "warning" once a conversation leaves notes out, "info" before. `tidy`
+    says whether the page shows "Tidy up" with a review that can be started
+    (not without an API key); without it the line neither mentions a review
+    nor points there. `largest` is the server's notes plus one member's, the
+    one whose notes take up the most room; a conversation with several
+    members carries more, hence "come on top"."""
+    if not isinstance(reach, dict):
+        return None
+    values = {k: reach.get(k) for k in _REACH_KEYS}
+    if not all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in values.values()):
+        return None
+    ceiling, server, largest = values["ceiling"], values["server"], values["largest"]
+    if ceiling <= 0:
+        return None
+    sentences = []
+    warning = False
+    if server > ceiling:
+        warning = True
+        sentences.append("The notes about the server alone are more than fits into a conversation, "
+                         "so she leaves the oldest of them out of every conversation.")
+    else:
+        if server * 2 >= ceiling:
+            # Below the ceiling it never says 100%. What happens past it is
+            # left to the next sentence when that already says so.
+            pct = min(_percent(server, ceiling), 99) if server < ceiling else 100
+            past = "" if largest > ceiling else " Past 100%, she no longer sees the oldest ones."
+            sentences.append(f"The notes about the server go into every conversation and fill {pct}% "
+                             f"of what fits; the notes about the members taking part come on top.{past}")
+        if largest > ceiling:
+            warning = True
+            sentences.append("In conversations with the member whose notes take up the most room, "
+                             "she already leaves the oldest notes out.")
+    notes, reads = values["notes"], values["review_reads"]
+    if tidy and values["all"] > ceiling and 0 < reads < notes:
+        sentences.append(f"A review (\"Tidy up\") reads only the oldest {reads:,} of {notes:,} notes.")
+    if not sentences:
+        return None
+    sentences.append("To make room, delete or merge notes; \"Tidy up\" above helps."
+                     if tidy else "To make room, delete or merge notes.")
+    return {"severity": "warning" if warning else "info", "text": " ".join(sentences)}
 
 
 # --- Tidy up -------------------------------------------------------------

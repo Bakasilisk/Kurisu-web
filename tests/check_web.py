@@ -185,6 +185,51 @@ with TestClient(main.app, base_url="https://testserver", follow_redirects=False)
     ok(req("PATCH", "/guild/500/data/memory/notes/abc", ADMIN, F, {"text": "x"}).status_code == 422, "non-integer note id")
     r = req("POST", "/guild/500/data/memory/notes", ADMIN, {**F, "Content-Type": "application/json"}); ok(True, "")
     ok(calls == [("add", "500", "42", None, None)] or calls == [], f"malformed never reached the bot except empty add: {calls}")
+    # --- how much of the notes fits (reach), and the moderator badge
+    R = {"ceiling": 1000, "server": 600, "largest": 1200, "all": 3000, "notes": 30, "review_reads": 9}
+    FakeBot.extra = {"reach": R}
+    t = req("GET", "/guild/500/memory", ADMIN).text
+    ok('<p id="notes-reach" class="form-message form-message-warning">The notes about the server go into every conversation and fill 60% of what fits; the notes about the members taking part come on top. In conversations with the member whose notes take up the most room, she already leaves the oldest notes out. A review (&#34;Tidy up&#34;) reads only the oldest 9 of 30 notes. To make room, delete or merge notes; &#34;Tidy up&#34; above helps.</p>' in t
+       and t.index("Notes (1)") < t.index('id="notes-reach"') < t.index("About the server"), "reach: the warning under the notes heading")
+    FakeBot.extra = {"reach": {**R, "largest": 700, "all": 900}}
+    t = req("GET", "/guild/500/memory", ADMIN).text
+    ok('<p id="notes-reach" class="caption">The notes about the server go into every conversation and fill 60% of what fits; the notes about the members taking part come on top. Past 100%, she no longer sees the oldest ones. To make room, delete or merge notes; &#34;Tidy up&#34; above helps.</p>' in t, "reach: info as a caption")
+    FakeBot.extra = {"reach": R}; FakeBot.tidy_mode = "outdated"
+    t = req("GET", "/guild/500/memory", ADMIN).text; FakeBot.tidy_mode = "ok"
+    ok('id="tidy"' not in t and "she already leaves the oldest notes out. To make room, delete or merge notes.</p>" in t and "Tidy up" not in t.split('id="notes-reach"')[1].split("</p>")[0], "reach: without the tidy section, no review and no pointer to it")
+    FakeBot.extra = {"reach": R}; FakeBot.tidy_state = {**FakeBot.tidy_state, "available": False}
+    t = req("GET", "/guild/500/memory", ADMIN).text; FakeBot.tidy_state = {**FakeBot.tidy_state, "available": True}
+    ok('id="tidy"' in t and "she already leaves the oldest notes out. To make room, delete or merge notes.</p>" in t and "Tidy up" not in t.split('id="notes-reach"')[1].split("</p>")[0], "reach: a review that can't be started (no API key): no review and no pointer to it")
+    for odd in ({}, {"reach": None}, {"reach": "<i>9</i>"}, {"reach": [R]}, {"reach": {**R, "server": "<i>9</i>"}}, {"reach": {**R, "ceiling": 0}},
+                {"reach": {**R, "largest": -1}}, {"reach": {**R, "notes": True}}, {"reach": {**R, "server": 100, "largest": 400, "all": 900}}):
+        FakeBot.extra = odd
+        r = req("GET", "/guild/500/memory", ADMIN)
+        ok(r.status_code == 200 and 'id="notes-reach"' not in r.text and "<i>9</i>" not in r.text and "&lt;i&gt;9" not in r.text, f"reach: nothing to say for {odd}")
+    FakeBot.extra = {}
+    real_memory = FakeBot.memory
+    async def mod_memory(self, gid, uid):
+        d = await real_memory(self, gid, uid)
+        d["notes"] += [{"id": 3, "text": "Likes tea.", "about": None, "by": {"id": "7", "name": "Rin"}, "source": "listen", "ts": "2026-12-05T10:00:00+00:00",
+                        "mod": {"by": {"id": "8", "name": "<b>Mayu</b>"}, "at": "2026-12-07T10:00:00+00:00"}},
+                       {"id": 4, "text": "Quiet on Mondays.", "about": None, "by": {"id": "8", "name": "Kiri"}, "source": "mod", "ts": "2026-12-04T10:00:00+00:00"},
+                       {"id": 5, "text": "Plays chess.", "about": None, "by": {"id": "7", "name": "Rin"}, "source": "auto", "ts": None, "mod": "junk"},
+                       {"id": 6, "text": "Likes coffee now.", "about": None, "by": {"id": "7", "name": "Rin"}, "source": "listen", "ts": "2026-12-09T10:00:00+00:00",
+                        "mod": {"by": {"id": "8", "name": "Mayu"}, "at": "2026-12-07T10:00:00+00:00"}},
+                       {"id": 7, "text": "Odd times.", "about": None, "by": {"id": "7", "name": "Rin"}, "source": "listen", "ts": "0001-01-01T00:00:00+01:00",
+                        "mod": {"by": {"id": "8", "name": "Mayu"}, "at": "9999-12-31T23:59:59-01:00"}},
+                       {"id": 8, "text": "Odd mod.", "about": None, "by": {"id": "7", "name": "Rin"}, "source": "listen", "ts": None, "mod": {}}]
+        return d
+    FakeBot.memory = mod_memory
+    t = req("GET", "/guild/500/memory", ADMIN).text; FakeBot.memory = real_memory
+    rows = {int(x.split('"', 1)[0]): x.split("</li>")[0] for x in t.split('data-id="')[1:]}
+    ok(set(rows) == {1, 3, 4, 5, 6, 7, 8} and t.count('class="badge badge-brand note-mod"') == 4, f"mod badge: four of seven notes, the page survives odd times {sorted(rows)}")
+    ok('class="note-item" data-id="6"' in t and '<span class="badge badge-brand note-mod" title="Adjusted by Mayu on 2026-12-07, replaced since.">Earlier edited by Mayu</span>' in rows[6]
+       and "Kurisu, from a message by Rin · 2026-12-09 · replaced a moderator&#39;s edit from 2026-12-07</p>" in rows[6], "mod badge: replaced since, no edge")
+    ok('class="note-item note-item-mod" data-id="7"' in t and 'title="Adjusted by Mayu.">Edited by Mayu</span>' in rows[7] and 'class="note-item" data-id="8"' in t and "note-mod" not in rows[8], "mod badge: times at the calendar's ends and an empty `mod`")
+    ok('class="note-item note-item-mod" data-id="3"' in t and '<span class="badge badge-brand note-mod" title="Adjusted by &lt;b&gt;Mayu&lt;/b&gt; on 2026-12-07.">Edited by &lt;b&gt;Mayu&lt;/b&gt;</span>' in rows[3]
+       and "<b>Mayu</b>" not in t and '<p class="caption note-origin">Kurisu, from a message by Rin · 2026-12-05 · adjusted 2026-12-07</p>' in rows[3], "mod badge: her note a mod adjusted, name escaped, caption says when")
+    ok('class="note-item note-item-mod" data-id="4"' in t and 'title="Adjusted by Kiri on 2026-12-04.">Edited by Kiri</span>' in rows[4] and "Entered by Kiri · 2026-12-04</p>" in rows[4], "mod badge: a mod's note without `mod` (older bot)")
+    ok('class="note-item" data-id="1"' in t and 'class="note-item" data-id="5"' in t and "note-mod" not in rows[1] and "note-mod" not in rows[5], "mod badge: none for her notes, nor for a malformed `mod`")
     # --- tidy up: section, states, data routes
     from html.parser import HTMLParser
     class Tidy(HTMLParser):
@@ -312,8 +357,17 @@ real_edit = FakeBot.note_edit
 async def good_edit(self, gid, uid, nid, text): return 200, {"id": nid, "text": text, "source": "mod", "by": {"id": uid, "name": "Mod"}, "channel": {"id": "9", "name": "general"}, "ts": "2026-12-07T10:00:00+00:00"}
 FakeBot.note_edit = good_edit
 r = req("PATCH", "/guild/500/data/memory/notes/5", ADMIN, F, {"text": "t"}); ok(r.status_code == 200 and r.json()["origin"] == "Entered by Mod, originally overheard in #general · 2026-12-07", f"edit answer carries the caption {r.text[:120]}")
+ok(r.json()["mod_mark"] == {"badge": "Edited by Mod", "title": "Adjusted by Mod on 2026-12-07.", "edge": True}, f"edit answer carries the badge {r.json().get('mod_mark')}")
+async def mod_edit(self, gid, uid, nid, text): s, d = await good_edit(self, gid, uid, nid, text); d["mod"] = {"by": {"id": uid, "name": "<b>Mayu</b>"}, "at": "2026-12-08T09:00:00+00:00"}; return s, d
+FakeBot.note_edit = mod_edit
+r = req("PATCH", "/guild/500/data/memory/notes/5", ADMIN, F, {"text": "t"}); ok(r.json()["mod_mark"] == {"badge": "Edited by <b>Mayu</b>", "title": "Adjusted by <b>Mayu</b> on 2026-12-08.", "edge": True} and r.json()["origin"] == "Entered by Mod, originally overheard in #general · 2026-12-07", "edit answer: the badge names `mod.by`, raw for textContent; the caption doesn't repeat it")
+for odd_at in ("0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"):
+    async def odd_edit(self, gid, uid, nid, text, odd_at=odd_at): s, d = await good_edit(self, gid, uid, nid, text); d.update(ts=odd_at, mod={"by": {"name": "Mayu"}, "at": odd_at}); return s, d
+    FakeBot.note_edit = odd_edit
+    r = req("PATCH", "/guild/500/data/memory/notes/5", ADMIN, F, {"text": "t"})
+    ok(r.status_code == 200 and r.json()["mod_mark"] == {"badge": "Edited by Mayu", "title": "Adjusted by Mayu.", "edge": True}, f"edit answer: a time at the calendar's end ({odd_at}) doesn't turn a saved edit into a failure {r.status_code}")
 FakeBot.note_edit = real_edit
-r = req("PATCH", "/guild/500/data/memory/notes/5", ADMIN, F, {"text": "t"}); ok(r.status_code != 200 and "origin" not in r.json(), f"refused edit passes through unchanged {r.status_code}")
+r = req("PATCH", "/guild/500/data/memory/notes/5", ADMIN, F, {"text": "t"}); ok(r.status_code != 200 and "origin" not in r.json() and "mod_mark" not in r.json(), f"refused edit passes through unchanged {r.status_code}")
 from app.notes import note_origin as NO
 U = {"name": "Rin"}
 ok(NO({"source": "auto", "by": U, "ts": "2026-12-06T18:02:11+00:00"}) == "Kurisu, from a message by Rin · 2026-12-06", "origin: from a question")
@@ -322,6 +376,40 @@ ok(NO({"source": "listen", "by": U, "channel": {"id": "1", "name": None}, "ts": 
 ok(NO({"source": "mod", "by": U, "channel": {"id": "1", "name": "general"}, "ts": "2026-12-07T1"}) == "Entered by Rin, originally overheard in #general · 2026-12-07" and NO({"source": "mod", "by": U, "channel": None}) == "Entered by Rin" and NO({"source": "mod"}) == "Entered by Unknown", "origin: mod, with and without channel")
 # --- wording helpers (app.notes)
 from app import notes as N
+M = N.note_mod
+MB = {"by": {"name": "Mayu"}, "at": "2026-12-07T23:30:00-02:00"}
+ok(M({"source": "listen", "by": U, "mod": MB}) == {"badge": "Edited by Mayu", "title": "Adjusted by Mayu on 2026-12-08.", "edge": True} and NO({"source": "listen", "by": U, "mod": MB}) == "Kurisu, from a message by Rin · adjusted 2026-12-08", "mod: her note a mod adjusted, date in UTC; the caption stays hers and says when")
+ok(M({"source": "mod", "by": U, "ts": "2026-12-06T18:02:11+00:00"}) == {"badge": "Edited by Rin", "title": "Adjusted by Rin on 2026-12-06.", "edge": True} and M({"source": "mod", "by": U, "mod": MB})["badge"] == "Edited by Mayu" and NO({"source": "mod", "by": U, "mod": MB}) == "Entered by Rin", "mod: a mod's note, with and without `mod`; no second wording in the caption")
+ok(M({"source": "auto", "by": U}) is None and M({"source": "auto", "mod": None}) is None and M({"source": "auto", "mod": "Mayu"}) is None and M(None) is None, "mod: none for her notes and a `mod` that isn't an object")
+ok(M({"source": "auto", "mod": {"at": "2026-12-07T10:00:00+00:00"}}) == {"badge": "Edited by a moderator", "title": "Adjusted by a moderator on 2026-12-07.", "edge": True}
+   and M({"source": "auto", "mod": {"by": {"id": "8", "name": "Unknown"}, "at": "bad"}}) == {"badge": "Edited by a moderator", "title": "Adjusted by a moderator.", "edge": True}
+   and M({"source": "mod", "by": {"name": "Unknown"}, "ts": 5, "mod": 7})["badge"] == "Edited by a moderator" and M({"source": "auto", "mod": {"by": {"name": 5}}})["badge"] == "Edited by a moderator", "mod: a usable time or user without a usable name: a moderator")
+ok(all(M({"source": "auto", "by": U, "ts": "2026-12-06T18:02:11+00:00", "mod": m}) is None and NO({"source": "auto", "by": U, "ts": "2026-12-06T18:02:11+00:00", "mod": m}) == "Kurisu, from a message by Rin · 2026-12-06"
+       for m in ({}, {"by": "x", "at": "bad"}, {"by": {}, "at": None}, {"by": None, "at": 5}, {"at": "0001-01-01T00:00:00+01:00"})), "mod: an odd-shaped `mod` on her note is ignored")
+ok(M({"source": "mod", "by": U, "ts": "2026-12-06T18:02:11+00:00", "mod": {}})["badge"] == "Edited by Rin", "mod: an odd-shaped `mod` on a mod's note falls back to its `by`")
+# She replaced the mod's text since: her ts is newer than mod.at.
+HR = {"source": "listen", "by": U, "ts": "2026-12-09T08:00:00+00:00", "mod": MB}
+ok(M(HR) == {"badge": "Earlier edited by Mayu", "title": "Adjusted by Mayu on 2026-12-08, replaced since.", "edge": False} and NO(HR) == "Kurisu, from a message by Rin · 2026-12-09 · replaced a moderator's edit from 2026-12-08", "mod: replaced since: earlier, no edge, the caption says so")
+ok(M({**HR, "ts": "2026-12-08T01:30:00+00:00"})["edge"] is True and M({**HR, "ts": "2026-12-08T01:30:01+00:00"})["edge"] is False and M({**HR, "ts": "bad"})["badge"] == "Edited by Mayu" and M({**HR, "source": "mod"})["badge"] == "Edited by Mayu"
+   and NO({**HR, "ts": "2026-12-08T01:30:00+00:00"}).endswith("· adjusted 2026-12-08"), "mod: same moment, unusable ts or a mod's own note: the mod's text stands")
+for odd_at in ("0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"):
+    ok(N._parse_utc(odd_at) is None and M({"source": "mod", "by": U, "ts": odd_at}) == {"badge": "Edited by Rin", "title": "Adjusted by Rin.", "edge": True}
+       and M({**HR, "ts": odd_at})["edge"] is True and NO({**HR, "ts": odd_at}).endswith("· adjusted 2026-12-08") and M({**HR, "mod": {"by": {"name": "Mayu"}, "at": odd_at}})["title"] == "Adjusted by Mayu.", f"times at the calendar's ends are unusable, not an error ({odd_at})")
+RV = N.reach_view
+B = {"ceiling": 1000, "server": 100, "largest": 400, "all": 900, "notes": 30, "review_reads": 30}
+ok(all(RV(x) is None for x in (None, "x", [B], {}, {**B, "server": None})), "reach: no key, not an object, a key missing")
+ok(all(RV({**B, k: v}) is None for k in B for v in ("500", -1, True, False, 1.5)) and RV({**B, "ceiling": 0}) is None, "reach: strings, negatives, booleans, floats, a zero ceiling")
+ok(RV(B) is None and RV({**B, "server": 499}) is None and RV({**B, "server": 400, "largest": 1000, "all": 1000}) is None, "reach: below half and nothing over: nothing to say")
+pct = lambda s: RV({**B, "server": s, "largest": max(s, 400), "all": max(s, 900)})["text"].split("fill ")[1].split("%")[0]
+ok([pct(s) for s in (500, 625, 994, 995, 999, 1000)] == ["50", "63", "99", "99", "99", "100"], f"reach: rounding half up, never 100% below the ceiling {[pct(s) for s in (500, 625, 994, 995, 999, 1000)]}")
+ok(RV({**B, "server": 700}) == {"severity": "info", "text": "The notes about the server go into every conversation and fill 70% of what fits; the notes about the members taking part come on top. Past 100%, she no longer sees the oldest ones. To make room, delete or merge notes; \"Tidy up\" above helps."}
+   and RV({**B, "server": 1000, "largest": 1000, "all": 1000})["severity"] == "info", "reach: the server's share, info up to the ceiling")
+ok(RV({**B, "largest": 1001, "all": 1001}) == {"severity": "warning", "text": "In conversations with the member whose notes take up the most room, she already leaves the oldest notes out. To make room, delete or merge notes; \"Tidy up\" above helps."}, "reach: the busiest member over, alone")
+ok(RV({**B, "all": 4500, "notes": 1200, "review_reads": 400}) == {"severity": "info", "text": "A review (\"Tidy up\") reads only the oldest 400 of 1,200 notes. To make room, delete or merge notes; \"Tidy up\" above helps."}
+   and RV({**B, "all": 4500, "notes": 1200, "review_reads": 400}, tidy=False) is None and RV({**B, "all": 4500, "review_reads": 30}) is None and RV({**B, "all": 4500, "review_reads": 0}) is None, "reach: only a review over: info, and nothing without the tidy section or a usable count")
+ok(RV({**B, "server": 1001, "largest": 1500, "all": 3000, "review_reads": 10}) == {"severity": "warning", "text": "The notes about the server alone are more than fits into a conversation, so she leaves the oldest of them out of every conversation. A review (\"Tidy up\") reads only the oldest 10 of 30 notes. To make room, delete or merge notes; \"Tidy up\" above helps."}, "reach: the server over: one sentence for it, not the member's too")
+ok(RV({**B, "server": 600, "largest": 1200, "all": 3000, "review_reads": 9}, tidy=False) == {"severity": "warning", "text": "The notes about the server go into every conversation and fill 60% of what fits; the notes about the members taking part come on top. In conversations with the member whose notes take up the most room, she already leaves the oldest notes out. To make room, delete or merge notes."}, "reach: all three without the tidy section")
+ok(RV({**B, "server": 5000, "largest": 10, "all": 3}) == {"severity": "warning", "text": "The notes about the server alone are more than fits into a conversation, so she leaves the oldest of them out of every conversation. To make room, delete or merge notes; \"Tidy up\" above helps."}, "reach: incoherent sizes don't break it")
 CH = lambda **k: {"id": "1", "name": "a", "category": None, "excluded": False, "eligible": True, **k}
 g = N.channel_groups([CH(category="A"), CH(category="A"), CH(), CH(category="A"), CH(eligible=False), CH(category="B", eligible=False)])
 ok([(x["category"], x["orphan"], len(x["channels"])) for x in g] == [("A", False, 2), (None, False, 1), ("A", False, 1), (None, True, 2)] and N.channel_groups([]) == [] and N.channel_groups(None) == [], "channel groups: runs by category in server order, stale exclusions last")
@@ -359,5 +447,7 @@ sv = T({"outcome": "failed", "retry_after": 60}, {})
 ok(sv["status"] == "The last review failed." and sv["cooldown"] == "The next one is possible in about 1 minute." and T({}, {})["cooldown"] == "", "tidy view: the cooldown apart from the caption, so the page can drop it")
 ok([N.tidy_status({"retry_after": s, "outcome": "ok"}) for s in (1, 3600, 7300)] == ["Last review. The next one is possible in about 1 minute.", "Last review. The next one is possible in about an hour.", "Last review. The next one is possible in about 2 hours."] and N.tidy_status({"outcome": "ok", "reviewed_at": "2026-01-02T03:04:00+02:00", "reviewed_notes": 1}) == "Last review: 2026-01-02 01:04 UTC, 1 note read.", "tidy status: cooldown and time in UTC")
 ok(N.tidy_key_ok("0123456789ABCDEF") and not N.tidy_key_ok("0123456789abcdef\n") and not N.tidy_key_ok(None), "tidy key shape")
+_hers = {"source": "auto", "by": {"name": "Rin"}, "ts": "2026-12-01T10:00:00+00:00", "mod": {"by": {"name": "Mayu"}, "at": "2026-12-07T23:30:00+01:00"}}
+ok(NO(_hers) == "Kurisu, from a message by Rin · 2026-12-01 · adjusted 2026-12-07" and NO({**_hers, "source": "mod"}) == "Entered by Rin · 2026-12-01" and NO({**_hers, "mod": {"at": "x"}}) == NO({**_hers, "mod": "x"}) == NO({**_hers, "mod": None}) == "Kurisu, from a message by Rin · 2026-12-01", "caption says when a mod adjusted her note, in UTC; not for a mod's own note or a bad value")
 print(f"{n - fails}/{n} ok")
 sys.exit(1 if fails else 0)

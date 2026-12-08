@@ -176,8 +176,20 @@ badge, label and hint at load and after every change ("Paused" = listening
 on, memory off). A note's caption ("Kurisu, overheard in #x, from a message
 by …") is worded once, in `app/notes.py` `note_origin`: the template uses it
 as a filter, the edit route adds it to the bot's answer as `origin`, and
-`scripts/preview.py` imports it (the module needs no `.env`). Destructive
-buttons arm on the first click instead of opening a browser dialog.
+`scripts/preview.py` imports it (the module needs no `.env`). A row whose
+text a moderator last entered, edited or approved gets a `.badge-brand`
+"Edited by <name>" (date in its `title`, and for a note of hers in the
+caption too, "· adjusted 2026-12-07", since a touch screen has no tooltip) and a brand edge (`.note-item-mod`).
+The bot keeps `mod` after Kurisu replaces the text (her `ts` is then newer
+than `mod.at`): that row says "Earlier edited by <name>", "· replaced a
+moderator's edit from …" in the caption, and has no edge (`edge` false).
+`app/notes.py` `note_mod` decides and words it from the bot's `mod` (`by`,
+`at`; one without a usable `by` or `at` is ignored), or for a `source: "mod"`
+note without one (older bot) from `by`/`ts`; the edit route adds it as
+`mod_mark` and `memory.js` redraws badge and edge from that. `_parse_utc`
+returns None for any unusable time, including ones at the calendar's ends,
+since it runs for every note. Destructive buttons arm on the first click
+instead of opening a browser dialog.
 
 **Tidy up** (above "Add a note") lists the bot's suggestions for cleaning up
 the notes (`GET …/memory/tidy`): its own rules (`duplicate`, `left`), computed
@@ -216,16 +228,32 @@ the listening switch. Cards are `.tidy-card`, never `.note-group`, so the
 note filter leaves them alone; the notes inside are `.note-item`s without
 Edit/Delete buttons.
 
+How much of the notes fits into one conversation is the line under "Notes
+(N)", from the memory answer's `reach` (`ceiling`, `server`, `largest`,
+`all`, `notes`, `review_reads`, in characters except the two counts):
+`app/notes.py` `reach_view` (a filter) words it and returns None for an older
+bot without `reach`, for unusable values and while the server's notes fill
+under half and nothing is over; a `caption` while nothing is left out yet, a
+`.form-message-warning` (amber, `--warning-text`: nothing failed) once a conversation leaves notes out (a review
+reading only the oldest is "info"). `largest` is the server's notes plus the
+one member's whose take up the most room, so the line says the other members'
+notes "come on top" rather than promising more. Without the "Tidy up" section,
+or when a review can't be started there (`tidy.ready` false: no API key), it
+neither mentions a review nor points there. It is server-rendered only, so an
+in-place edit leaves it as it was until the next load.
+
 The preview's fetch stub answers non-GET requests with canned success, so the
 page's reactions can be looked at there; nothing is stored. "Listen now"
 answers 202, one poll still running, the next one done with a made-up result; the report's
 period select gets `listen_report_view` output for each period. "Review notes" answers
 202, one poll still running, the next one done (the page reloads to the same fixture);
 Apply and Dismiss get canned success. The default page has one card of each kind (a
-rule duplicate, a rule `left`, and a review's merge, reword and delete). `memory_empty` (also
+rule duplicate, a rule `left`, and a review's merge, reword and delete), and the
+moderator badge on two mod notes, one of hers a mod approved later (#17, edge) and one
+she replaced since (#19, "Earlier edited by", no edge). `memory_empty` (also
 the older-bot case: no channel list, no "Listen now", no report, no "Tidy up"), `memory_listening_off`
 (the dimmed channel list, not counted yet, a disabled "Listen now", a quiet automatic run,
-an empty report and a never-reviewed "Tidy up" with nothing found) and `usage_outdated` are the variants worth a look
+an empty report, a never-reviewed "Tidy up" with nothing found, and the `reach` warning) and `usage_outdated` are the variants worth a look
 besides the defaults. The memory pages are shot taller (4400px wide, 7600px mobile)
 than the rest, since "Tidy up" sits below the channel list and the report. The note filter skips the channel groups
 (`.note-group:not(.channel-group)`); channel rows are `.channel-item`, not

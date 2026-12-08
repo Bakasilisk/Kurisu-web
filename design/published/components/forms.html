@@ -49,7 +49,46 @@
     <span class="caption">23/200</span>
   </div>
 </div>
-<p class="note">The memory page is the first that takes typed input. One class, <code>.field</code>, for <code>&lt;input&gt;</code>, <code>&lt;textarea&gt;</code> and <code>&lt;select&gt;</code>: <code>--surface-1</code>, a 1px <code>--border</code>, <code>--radius-md</code>, <code>font: inherit</code> at <code>.9rem</code>. Hover turns the border to <code>--brand</code>; focus keeps that border and adds a 3px <code>--brand-soft</code> ring in place of the global outline. Labels (<code>.field-label</code>) stack above their field in <code>--text-secondary</code> at <code>.85rem</code>. A form sits in <code>.note-form</code>, a <code>--surface-1</code> card on <code>--radius-lg</code> with <code>--shadow-1</code>; <code>.note-form-danger</code> tints its border with <code>--critical-text</code> for the one irreversible form. The result of the last change shows in <code>.form-message</code>, tinted green, or red with <code>.form-message-critical</code>.</p>
+<p class="note">The memory page is the first that takes typed input. One class, <code>.field</code>, for <code>&lt;input&gt;</code>, <code>&lt;textarea&gt;</code> and <code>&lt;select&gt;</code>: <code>--surface-1</code>, a 1px <code>--border</code>, <code>--radius-md</code>, <code>font: inherit</code> at <code>.9rem</code>. Hover turns the border to <code>--brand</code>; focus keeps that border and adds a 3px <code>--brand-soft</code> ring in place of the global outline. Labels (<code>.field-label</code>) stack above their field in <code>--text-secondary</code> at <code>.85rem</code>. A form sits in <code>.note-form</code>, a <code>--surface-1</code> card on <code>--radius-lg</code> with <code>--shadow-1</code>; <code>.note-form-danger</code> tints its border with <code>--critical-text</code> for the one irreversible form. The result of the last change shows in <code>.form-message</code>, tinted green, or red with <code>.form-message-critical</code>. <code>.form-message-warning</code> is the amber one, on <code>--warning-text</code>, for something to act on where nothing failed: the memory page's line saying that the oldest notes no longer fit into a conversation.</p>
+
+<div class="demo-head">Messages</div>
+<p class="form-message" style="margin-top:0">Note #12 updated.</p>
+<p class="form-message form-message-critical">The bot is not reachable right now.</p>
+<p class="form-message form-message-warning">In conversations with the member whose notes take up the most room, she already leaves the oldest notes out. To make room, delete or merge notes; "Tidy up" above helps.</p>
+<p class="note">One box, three tints: border, fill and text all come from a single text token (<code>--good-text</code>, <code>--critical-text</code> or <code>--warning-text</code>), mixed at 30% into the border and 8% into the fill; amber takes 35% and 10%, since the lighter yellow-brown needs a little more to read as a box.</p>
+
+<div class="demo-head">Note rows</div>
+<ul class="note-list" style="margin-top:0">
+  <li class="note-item note-item-mod"><span class="note-id">#21</span>
+    <div class="note-body">
+      <p class="note-text">Mondays are banana day.</p>
+      <div class="note-meta"><span class="badge badge-brand note-mod" title="Adjusted by Okabe Rintarou on 2026-10-09.">Edited by Okabe Rintarou</span><p class="caption note-origin">Entered by Okabe Rintarou · 2026-10-09</p></div>
+    </div>
+    <div class="note-actions"><button type="button" class="button button-quiet button-sm">Edit</button><button type="button" class="button button-danger button-sm">Delete</button></div>
+  </li>
+  <li class="note-item note-item-mod"><span class="note-id">#17</span>
+    <div class="note-body">
+      <p class="note-text">The lab meets in #lab-notes before every experiment.</p>
+      <div class="note-meta"><span class="badge badge-brand note-mod" title="Adjusted by Hashida Itaru on 2026-10-08.">Edited by Hashida Itaru</span><p class="caption note-origin">Kurisu, from a message by Shiina Mayuri · 2026-10-06 · adjusted 2026-10-08</p></div>
+    </div>
+    <div class="note-actions"><button type="button" class="button button-quiet button-sm">Edit</button><button type="button" class="button button-danger button-sm">Delete</button></div>
+  </li>
+  <li class="note-item"><span class="note-id">#19</span>
+    <div class="note-body">
+      <p class="note-text">Sews cosplay outfits and says tutturu as a greeting.</p>
+      <div class="note-meta"><span class="badge badge-brand note-mod" title="Adjusted by Okabe Rintarou on 2026-10-05, replaced since.">Earlier edited by Okabe Rintarou</span><p class="caption note-origin">Kurisu, overheard in #lab-notes, from a message by Shiina Mayuri · 2026-10-07 · replaced a moderator's edit from 2026-10-05</p></div>
+    </div>
+    <div class="note-actions"><button type="button" class="button button-quiet button-sm">Edit</button><button type="button" class="button button-danger button-sm">Delete</button></div>
+  </li>
+  <li class="note-item"><span class="note-id">#11</span>
+    <div class="note-body">
+      <p class="note-text">Said good morning on a Tuesday.</p>
+      <p class="caption note-origin">Kurisu, overheard in #general, from a message by Shiina Mayuri · 2026-10-03</p>
+    </div>
+    <div class="note-actions"><button type="button" class="button button-quiet button-sm">Edit</button><button type="button" class="button button-danger button-sm">Delete</button></div>
+  </li>
+</ul>
+<p class="note">A note row is <code>.note-item</code> in a <code>.note-list</code>. When a moderator last entered, edited or approved its text, <code>.note-meta</code> puts a <code>.badge-brand</code> naming the moderator ("Edited by …", <code>--accent</code>, no capitals: it is a name, not a state) beside the caption, wrapping under it when narrow, and the row gets <code>.note-item-mod</code>, a 3px inset <code>--brand</code> edge rounded with the list's corners. The badge's tooltip has the date; a note of Kurisu's says it in the caption too ("· adjusted …"), a moderator's own note already has its date there. When Kurisu has replaced the moderator's text since, the badge reads "Earlier edited by …", the caption says "· replaced a moderator's edit from …", and the row has no edge: the text on it is hers again.</p>
 
 <div class="demo-head">Suggestion card</div>
 <article class="tidy-card" style="margin-top:0">

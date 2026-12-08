@@ -40,7 +40,10 @@ enforces itself (see `../Kurisu/API.md`):
   `GET /guild/{id}/data/memory/listen/report?days=`), and tidy the notes up: the bot
   suggests merging, rewording or deleting notes, from its own rules (duplicates, members
   who left) and from a review by Claude that an admin starts with "Review notes"; each
-  suggestion is applied or dismissed one by one, nothing happens by itself
+  suggestion is applied or dismissed one by one, nothing happens by itself; above the
+  note list it says when the notes no longer all fit into a conversation (she then leaves
+  the oldest out, nothing is deleted), and a badge names the moderator who last entered,
+  edited or approved a note
   (`PUT /guild/{id}/data/memory`, `PUT /guild/{id}/data/memory/channels/{cid}`,
   `POST /guild/{id}/data/memory/listen` and `POST /guild/{id}/data/memory/tidy`, each polled
   through its `GET`, `POST /guild/{id}/data/memory/tidy/{key}` (`action`: `apply` or `dismiss`),

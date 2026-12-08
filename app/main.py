@@ -31,7 +31,7 @@ from app import auth, authz  # noqa: E402
 from app.botapi import BotAPIClient, BotAPIError  # noqa: E402
 from app.notes import (  # noqa: E402
     COUNT_MODES, LISTEN_REPORT_DAYS, channel_depth, channel_groups, channels_counted, listen_report_view,
-    listen_result, memory_count_mode, note_origin, tidy_key_ok, tidy_view, usd,
+    listen_result, memory_count_mode, note_mod, note_origin, reach_view, tidy_key_ok, tidy_view, usd,
 )
 
 logger = logging.getLogger("kurisu-web")
@@ -140,11 +140,13 @@ templates.env.filters["human_duration"] = _human_duration
 templates.env.filters["usd"] = usd  # app.notes: the listening report uses it too
 templates.env.filters["compact"] = _compact
 templates.env.filters["note_origin"] = note_origin
+templates.env.filters["note_mod"] = note_mod
 templates.env.filters["channel_groups"] = channel_groups
 templates.env.filters["channel_depth"] = channel_depth
 templates.env.filters["listen_result"] = listen_result
 templates.env.filters["memory_count_mode"] = memory_count_mode
 templates.env.filters["channels_counted"] = channels_counted
+templates.env.filters["reach_view"] = reach_view
 
 _ERROR_TEXT = {
     403: ("You don't have access to this server",
@@ -988,8 +990,9 @@ async def data_note_edit(request: Request, gid: str, nid: int):
     async def edit(api, uid, body):
         status, payload = await api.note_edit(gid, uid, nid, body.get("text"))
         if status == 200 and isinstance(payload, dict):
-            # The caption the page shows under the note, worded in one place.
-            payload = {**payload, "origin": note_origin(payload)}
+            # The caption the page shows under the note and the moderator
+            # badge on its row, worded in one place.
+            payload = {**payload, "origin": note_origin(payload), "mod_mark": note_mod(payload)}
         return status, payload
 
     return await _memory_write(request, gid, f"edit note={nid}", edit)

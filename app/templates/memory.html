@@ -228,6 +228,13 @@
     </label>
     {% endif %}
   </div>
+  {# How much of the notes fits into a conversation, worded in
+     app.notes.reach_view; only when the bot sends `reach` and there is
+     something to say. Not redrawn after an in-place edit. #}
+  {% set reach = memory.reach | reach_view(tidy is not none and tidy.ready) %}
+  {% if reach %}
+  <p id="notes-reach" class="{{ 'form-message form-message-warning' if reach.severity == 'warning' else 'caption' }}">{{ reach.text }}</p>
+  {% endif %}
   {% if not groups %}
   <p class="empty">No notes yet.</p>
   {% endif %}
@@ -246,11 +253,19 @@
     </div>
     <ul class="note-list">
       {% for n in g.notes %}
-      <li class="note-item" data-id="{{ n.id }}">
+      {# A moderator last entered, edited or approved the text: a badge naming
+         them, the date in its tooltip, and an edge on the row while their text
+         stands (app.notes.note_mod). memory.js redraws both after an in-place
+         edit. #}
+      {% set mark = n | note_mod %}
+      <li class="note-item{% if mark and mark.edge %} note-item-mod{% endif %}" data-id="{{ n.id }}">
         <span class="note-id">#{{ n.id }}</span>
         <div class="note-body">
           <p class="note-text">{{ n.text }}</p>
-          <p class="caption note-origin">{{ n | note_origin }}</p>
+          <div class="note-meta">
+            {%- if mark %}<span class="badge badge-brand note-mod" title="{{ mark.title }}">{{ mark.badge }}</span>{% endif -%}
+            <p class="caption note-origin">{{ n | note_origin }}</p>
+          </div>
         </div>
         <div class="note-actions">
           <button type="button" class="button button-quiet button-sm" data-edit>Edit</button>
@@ -279,7 +294,7 @@
 {% endblock %}
 {% block scripts %}
 {% if state == "ok" %}
-<script src="/static/js/memory.js?v=12"></script>
+<script src="/static/js/memory.js?v=14"></script>
 <script>initMemory("{{ guild.id }}");</script>
 {% endif %}
 {% endblock %}

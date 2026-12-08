@@ -69,6 +69,9 @@
   --accent: #00758a;
   --good-text: #0a7a0a;
   --critical-text: #c93636;
+  /* Something needs attention but nothing failed (the notes no longer all
+     fit). Amber dark enough for text on the light surfaces. */
+  --warning-text: #8a5a00;
 
   /* Gradient used for accent edges, the wordmark, buttons and the XP bar.
      CSS-only — never fed to Chart.js. */
@@ -168,6 +171,7 @@
     --accent: #00a5bd;
     --good-text: #0ca30c;
     --critical-text: #e66767;
+    --warning-text: #e0b040;
 
     --brand-grad: linear-gradient(135deg, #23c3da 0%, #00a5bd 100%);
     --brand-soft: color-mix(in srgb, var(--brand) 18%, transparent);
@@ -216,6 +220,7 @@
   --accent: #00a5bd;
   --good-text: #0ca30c;
   --critical-text: #e66767;
+  --warning-text: #e0b040;
 
   --brand-grad: linear-gradient(135deg, #23c3da 0%, #00a5bd 100%);
   --brand-soft: color-mix(in srgb, var(--brand) 18%, transparent);
@@ -1437,6 +1442,10 @@ table.heatmap td:hover {
 .badge-neutral {
   color: var(--text-secondary);
 }
+/* Information, not a state: the brand colour, which no state uses. */
+.badge-brand {
+  color: var(--accent);
+}
 
 /* =====================================================================
    Utilities
@@ -1612,6 +1621,11 @@ textarea.field {
   background: color-mix(in srgb, var(--critical-text) 8%, transparent);
   color: var(--critical-text);
 }
+.form-message-warning {
+  border-color: color-mix(in srgb, var(--warning-text) 35%, transparent);
+  background: color-mix(in srgb, var(--warning-text) 10%, transparent);
+  color: var(--warning-text);
+}
 
 .memory-bar {
   display: flex;
@@ -1759,6 +1773,33 @@ textarea.field {
 }
 .note-body .caption {
   margin: var(--space-1) 0 0;
+}
+/* A note whose text a moderator last entered, edited or approved: a brand
+   edge on the row, and a badge naming them beside the caption. The first
+   and last rows round the edge with the list's corners. */
+.note-item-mod {
+  box-shadow: inset 3px 0 0 var(--brand);
+}
+.note-item-mod:first-child {
+  border-top-left-radius: calc(var(--radius-lg) - 1px);
+}
+.note-item-mod:last-child {
+  border-bottom-left-radius: calc(var(--radius-lg) - 1px);
+}
+.note-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin-top: var(--space-1);
+}
+.note-meta .caption {
+  margin: 0;
+}
+/* A name, so not in capitals like a state. */
+.note-mod {
+  text-transform: none;
+  letter-spacing: 0;
 }
 .note-edit {
   display: flex;

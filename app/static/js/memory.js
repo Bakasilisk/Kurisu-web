@@ -606,6 +606,24 @@ function initMemory(gid) {
       if (origin && result.data.origin) {
         origin.textContent = result.data.origin;
       }
+      // The moderator badge and the row's edge (app.notes.note_mod).
+      const mark = result.data.mod_mark;
+      let badge = item.querySelector(".note-mod");
+      if (mark && mark.badge) {
+        if (!badge && origin) {
+          badge = document.createElement("span");
+          badge.className = "badge badge-brand note-mod";
+          origin.before(badge);
+        }
+        if (badge) {
+          badge.textContent = mark.badge;
+          badge.title = mark.title || "";
+        }
+      } else if (badge) {
+        badge.remove();
+      }
+      // The edge only while the moderator's text stands (`edge`).
+      item.classList.toggle("note-item-mod", !!(mark && mark.badge && mark.edge));
       close();
       say(`Note #${item.dataset.id} updated.`);
     });

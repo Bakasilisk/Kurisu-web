@@ -40,7 +40,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 from app.notes import (  # noqa: E402  (needs no .env, unlike app.main)
     LISTEN_REPORT_DAYS, channel_depth, channel_groups, channels_counted, listen_report_view, listen_result,
-    memory_count_mode, note_origin, tidy_view, usd,
+    memory_count_mode, note_mod, note_origin, reach_view, tidy_view, usd,
 )
 TEMPLATES = os.path.join(REPO, "app", "templates")
 STATIC = os.path.join(REPO, "app", "static")
@@ -233,20 +233,24 @@ def memory(empty: bool = False) -> tuple[Ctx, list]:
     if empty:
         return c(enabled=False, listening=True, note_limit=200, notes=[]), []
 
-    def note(nid, text, about, by, source, day, channel=None):
+    def note(nid, text, about, by, source, day, channel=None, mod=None):
         return c(id=nid, text=text, about=about, by=by, source=source, channel=channel,
-                 ts=f"2026-10-{day:02d}T18:02:11+00:00")
+                 ts=f"2026-10-{day:02d}T18:02:11+00:00", mod=mod)
     okabe, mayuri, daru = user(1, NAMES[0]), user(3, NAMES[2]), user(4, NAMES[3])
     gone = c(id="900000000000000042", name="Unknown", avatar=None)
     notes = [
         note(21, "Mondays are banana day; the microwave is off limits until someone has checked it.", None, okabe, "mod", 9),
-        note(17, "The lab meets in #lab-notes before every experiment.", None, mayuri, "auto", 6),
+        # Hers, and a mod approved it later (a "Tidy up" rewrite): the mod's text stands.
+        note(17, "The lab meets in #lab-notes before every experiment.", None, mayuri, "auto", 6,
+             mod=c(by=daru, at="2026-10-08T11:15:00+00:00")),
         note(20, "Calls himself Hououin Kyouma and wants to be addressed that way. " + "Insists on it at length. " * 5, okabe, okabe, "auto", 8),
         note(22, "Wants to be called Hououin Kyouma.", okabe, okabe, "listen", 9,
              c(id="900000000000000007", name="lab-notes")),
         note(12, "Only drinks Dr Pepper, the intellectual's beverage.", okabe, okabe, "auto", 2),
+        # Entered by a mod once, then replaced by Kurisu when Mayuri said otherwise
+        # ("Earlier edited by", no edge).
         note(19, "Sews cosplay outfits and says tutturu as a greeting.", mayuri, mayuri, "listen", 7,
-             c(id="900000000000000007", name="lab-notes")),
+             c(id="900000000000000007", name="lab-notes"), mod=c(by=okabe, at="2026-10-05T09:30:00+00:00")),
         note(11, "Said good morning on a Tuesday.", mayuri, mayuri, "listen", 3,
              c(id="900000000000000008", name="general")),
         note(14, "Experiments get planned in #lab-notes.", None, daru, "listen", 3,
@@ -496,9 +500,12 @@ def pages() -> dict[str, dict]:
                                                    groups=[], people=[], listen=None, report=None, tidy=None)),
         # Listening switched off: the channel list is dimmed, with a hint.
         # (memory_empty is also the bot-without-channels case: no list at all.)
-        # Not counted since the bot loaded, and an empty report.
+        # Not counted since the bot loaded, and an empty report. The warning
+        # above the note list: the busiest member's notes no longer all fit.
         "memory_listening_off.html": ("memory.html", shell(
-            nav_active="memory", state="ok", memory=Ctx(mem, listening=False, channels_counted_at=None),
+            nav_active="memory", state="ok", memory=Ctx(mem, listening=False, channels_counted_at=None,
+                                                        reach=c(ceiling=6000, server=3600, largest=6420,
+                                                                all=9800, notes=len(mem.notes), review_reads=7)),
             groups=mem_groups,
             # "Listen now" disabled with its hint; the last run was a quiet automatic one.
             listen=listen_status(c(outcome="quiet", lines=3, channels=0, notes=0,
@@ -628,6 +635,7 @@ FETCH_STUB = r"""
   };
   const jsonHeaders = {get: () => "application/json"};
   const editOrigins = __EDIT_ORIGINS__;
+  const editMark = __EDIT_MARK__;
   const listenDone = __LISTEN_DONE__;
   // The listening report, worded by app.notes.listen_report_view per period.
   const listenReports = __LISTEN_REPORTS__;
@@ -702,9 +710,10 @@ FETCH_STUB = r"""
           || {enabled: document.getElementById("memory-toggle").dataset.enabled === "true", listening: true};
         body = Object.assign(window.__switches, sent);
       } else {
-        // An edit: the caption comes from app.notes.note_origin, as on the site.
+        // An edit: the caption and the badge come from app.notes (note_origin,
+        // note_mod), as on the site.
         const id = String(url).split("/").pop();
-        body = {id: 99, text: sent.text, source: "mod", origin: editOrigins[id] || editOrigins[""]};
+        body = {id: 99, text: sent.text, source: "mod", origin: editOrigins[id] || editOrigins[""], mod_mark: editMark};
       }
       return Promise.resolve({ok: true, status: method === "POST" ? 201 : 200, redirected: false,
                               headers: jsonHeaders, json: () => Promise.resolve(body)});
@@ -736,6 +745,8 @@ def render(env: Environment) -> list[str]:
     edited = {str(n.id): note_origin({**n, "source": "mod", "by": editor}) for n in memory()[0].notes}
     edited[""] = note_origin({"source": "mod", "by": editor})
     stub = stub.replace("__EDIT_ORIGINS__", json.dumps(edited))
+    stub = stub.replace("__EDIT_MARK__", json.dumps(note_mod(
+        {"source": "mod", "by": editor, "mod": {"by": editor, "at": "2026-10-10T08:00:00+00:00"}})))
     # The poll's answer after a "Listen now", captioned the way the route does.
     done = {"state": "idle", "last": LISTEN_DONE, "retry_after": 900, "text": listen_result(LISTEN_DONE)}
     stub = stub.replace("__LISTEN_DONE__", json.dumps(done))
@@ -850,11 +861,13 @@ def main() -> int:
     env.filters["usd"] = usd
     env.filters["compact"] = _compact
     env.filters["note_origin"] = note_origin
+    env.filters["note_mod"] = note_mod
     env.filters["channel_groups"] = channel_groups
     env.filters["channel_depth"] = channel_depth
     env.filters["listen_result"] = listen_result
     env.filters["memory_count_mode"] = memory_count_mode
     env.filters["channels_counted"] = channels_counted
+    env.filters["reach_view"] = reach_view
     written = render(env)
     write_index(written)
     print(f"rendered {len(written)} files to {os.path.relpath(OUT, REPO)}/")
