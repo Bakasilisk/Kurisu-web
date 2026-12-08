@@ -553,3 +553,98 @@ def tidy_view(state: dict, names: dict, notes_count: int | None = None) -> dict:
         "empty": empty,
         "suggestions": suggestions,
     }
+
+
+# The "Opted out" section of the memory page: the members who opted out with
+# /mynotes optout and the names the bot checks new notes against. The groups,
+# in the order they are shown; "mod" is the one the page edits.
+OPTOUT_GROUPS = (
+    ("shown", "Shown now"),
+    ("self", "Entered by the member"),
+    ("seen", "Seen earlier"),
+    ("mod", "Added by moderators"),
+)
+
+OPTOUT_CAPTION = (
+    "Members who opted out with /mynotes optout stay out of other people's notes: she skips their messages in public channels, and no note about someone else or the server names them. What they tell her directly can still become a note about them. To tell, she checks "
+    "each new note against the names below: the ones a member carries now, ones they entered themselves, "
+    "ones seen earlier while they were opted out, and ones moderators add here. Some of these names were "
+    "entered by the members themselves. The names are sent to Claude to check notes against."
+)
+
+OPTOUT_EMPTY = "Nobody has opted out."
+OPTOUT_NO_NAMES = "No names recorded."
+OPTOUT_FIELD_HINT = "Moderators can add up to 10 names per member, 3 to 32 characters each, separated by commas."
+# This page's own cap on the field (ten names of 32 characters and their commas
+# fit), so a runaway paste isn't sent; the bot's limits are what count.
+OPTOUT_FIELD_MAX = 400
+
+_DIGITS = re.compile(r"[0-9]{1,25}")
+
+
+def digits_ok(value) -> bool:
+    """A user id as the route takes it: ASCII digits only (str.isdigit also
+    accepts other scripts' digits and superscripts)."""
+    return isinstance(value, str) and _DIGITS.fullmatch(value) is not None
+
+
+def _names(value) -> list[str]:
+    return [n for n in _list(value) if isinstance(n, str) and n.strip()]
+
+
+def optout_names_ok(names) -> bool:
+    """What the route checks before asking the bot: a list of strings. How
+    many, and how long, is the bot's to refuse."""
+    return isinstance(names, list) and all(isinstance(n, str) for n in names)
+
+
+def optout_member(entry) -> dict | None:
+    """One opted-out member's row: who, the groups of names that have any,
+    and the moderators' list as the field shows it (`mod_value`). Names stay
+    raw: the template escapes them, memory.js sets them with textContent.
+    None for an entry without a usable id."""
+    if not isinstance(entry, dict):
+        return None
+    uid = entry.get("id")
+    uid = str(uid) if isinstance(uid, int) and not isinstance(uid, bool) else uid
+    if not digits_ok(uid):
+        return None
+    name = entry.get("name")
+    name = name if isinstance(name, str) and name.strip() else None
+    present = entry.get("present") is not False
+    if name is None:
+        # A member who left has no name to show; the id is all there is.
+        title = "Unknown member" if present else "Left the server"
+        status = f"ID {uid}" + ("" if present else ". Not on the server, so not checked until they return.")
+    else:
+        title = name
+        status = "" if present else "Left the server. Not on the server, so not checked until they return."
+    groups = []
+    for key, label in OPTOUT_GROUPS:
+        names = _names(entry.get(key))
+        if names:
+            groups.append({"key": key, "label": label, "names": names})
+    return {
+        "id": uid,
+        "title": title,
+        "present": present,
+        "status": status,
+        "groups": groups,
+        "no_names": OPTOUT_NO_NAMES,
+        "mod_value": ", ".join(_names(entry.get("mod"))),
+    }
+
+
+def optout_view(optout) -> dict | None:
+    """The whole section, or None when the bot sent no list (an older bot):
+    then the page leaves it out. The members keep the bot's order."""
+    if not isinstance(optout, list):
+        return None
+    members = [m for m in (optout_member(e) for e in optout) if m]
+    return {
+        "caption": OPTOUT_CAPTION,
+        "empty": "" if members else OPTOUT_EMPTY,
+        "hint": OPTOUT_FIELD_HINT,
+        "max": OPTOUT_FIELD_MAX,
+        "members": members,
+    }

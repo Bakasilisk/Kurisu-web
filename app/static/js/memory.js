@@ -72,6 +72,10 @@ function initMemory(gid) {
     if (!text && result.data.error === "empty text") text = "That note is empty.";
     if (!text && result.data.error === "invalid about") text = "That isn't a user ID.";
     if (!text && result.data.error === "unknown channel") text = "That channel is no longer in the list — reload the page.";
+    if (!text && result.data.error === "unknown member") text = "That member is no longer opted out. Reload the page.";
+    if (!text && result.data.error === "invalid names") {
+      text = "Those names weren't saved. Use at most 10 names, 3 to 32 characters each, separated by commas.";
+    }
     speak(text || "That didn't work. Nothing was changed.", true);
     return false;
   }
@@ -367,6 +371,10 @@ function initMemory(gid) {
         const field = document.getElementById(id);
         if (field && field.value.trim()) return true;
       }
+      // Names typed for an opted-out member and not saved yet.
+      for (const f of root.querySelectorAll(".optout-form input")) {
+        if (f.value !== f.defaultValue) return true;
+      }
       return false;
     }
 
@@ -513,6 +521,64 @@ function initMemory(gid) {
       }
       dropCard(card);
       sayTidy("Suggestion dismissed.");
+    });
+  }
+
+  // --- Opted out ------------------------------------------------------------
+  // One row per member (if the bot sends the list). The field holds the names
+  // moderators add, comma separated; a save redraws the row from the bot's
+  // answer (`view`, worded by app.notes.optout_member), with textContent only.
+  // Like a channel row, its outcome shows in the row itself.
+  const optout = document.getElementById("optout");
+  if (optout) {
+    function drawOptout(item, view) {
+      const groups = item.querySelector(".optout-groups");
+      const rows = (view.groups || []).map((g) => {
+        const line = document.createElement("p");
+        line.className = "optout-group";
+        line.dataset.group = g.key;
+        const label = document.createElement("span");
+        label.className = "optout-label";
+        label.textContent = g.label;
+        const values = document.createElement("span");
+        values.className = "optout-values";
+        values.textContent = (g.names || []).join(", ");
+        line.append(label, values);
+        return line;
+      });
+      if (!rows.length) {
+        const none = document.createElement("p");
+        none.className = "caption optout-none";
+        none.textContent = view.no_names || item.dataset.none || "";
+        rows.push(none);
+      }
+      groups.replaceChildren(...rows);
+      // What the bot kept: it cleans and deduplicates what was typed.
+      const field = item.querySelector("input[name=names]");
+      field.value = field.defaultValue = view.mod_value || "";
+    }
+
+    optout.addEventListener("submit", async (evt) => {
+      const form = evt.target.closest(".optout-form");
+      if (!form) return;
+      evt.preventDefault();
+      const item = form.closest(".optout-item");
+      const field = form.querySelector("input[name=names]");
+      const button = form.querySelector("button[type=submit]");
+      const names = field.value.split(",").map((n) => n.trim()).filter((n) => n);
+      item.append(rowMessage);
+      target = rowMessage;
+      try {
+        say("");
+        button.disabled = true;
+        const result = await send("PUT", `${base}/optout/${item.dataset.member}/names`, { names });
+        button.disabled = false;
+        if (!succeeded(result)) return;
+        if (result.data.view && typeof result.data.view === "object") drawOptout(item, result.data.view);
+        say("Saved.");
+      } finally {
+        target = message;
+      }
     });
   }
 

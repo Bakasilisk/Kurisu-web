@@ -91,6 +91,43 @@
   </div>
   {% endif %}
 
+  {% set optout = memory.optout | optout_view %}
+  {% if optout %}
+  {# Members who opted out and the names new notes are checked against, only
+     when the bot sends `optout`. Wording: app.notes (optout_view); memory.js
+     redraws a row from the bot's answer to a save (`view`), with textContent. #}
+  <div id="optout" class="channel-section">
+    <h2>Opted out</h2>
+    <p class="caption">{{ optout.caption }}</p>
+    {% if optout.empty %}<p class="empty">{{ optout.empty }}</p>{% endif %}
+    {% if optout.members %}<p class="caption">{{ optout.hint }}</p>{% endif %}
+    {% if optout.members %}
+    <ul class="note-list">
+      {% for m in optout.members %}
+      <li class="optout-item" data-member="{{ m.id }}" data-none="{{ m.no_names }}">
+        <div class="optout-head">
+          <span class="optout-title">{{ m.title }}</span>
+          {% if m.status %}<span class="caption optout-status">{{ m.status }}</span>{% endif %}
+        </div>
+        <div class="optout-groups">
+          {% for g in m.groups %}
+          <p class="optout-group" data-group="{{ g.key }}"><span class="optout-label">{{ g.label }}</span><span class="optout-values">{{ g.names | join(", ") }}</span></p>
+          {% endfor %}
+          {% if not m.groups %}<p class="caption optout-none">{{ m.no_names }}</p>{% endif %}
+        </div>
+        <form class="note-form-row optout-form">
+          <label class="field-label"><span>Edit moderator names</span>
+            <input type="text" class="field" name="names" value="{{ m.mod_value }}" maxlength="{{ optout.max }}" autocomplete="off" placeholder="Nicknames, separated by commas">
+          </label>
+          <button type="submit" class="button button-quiet button-sm">Save</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+  {% endif %}
+
   {% if report %}
   {# The listening report. Every string is worded in app.notes
      (listen_report_view); memory.js redraws the parts below from the data
@@ -294,7 +331,7 @@
 {% endblock %}
 {% block scripts %}
 {% if state == "ok" %}
-<script src="/static/js/memory.js?v=14"></script>
+<script src="/static/js/memory.js?v=15"></script>
 <script>initMemory("{{ guild.id }}");</script>
 {% endif %}
 {% endblock %}

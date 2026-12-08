@@ -30,8 +30,9 @@ from starlette.middleware.sessions import SessionMiddleware  # noqa: E402
 from app import auth, authz  # noqa: E402
 from app.botapi import BotAPIClient, BotAPIError  # noqa: E402
 from app.notes import (  # noqa: E402
-    COUNT_MODES, LISTEN_REPORT_DAYS, channel_depth, channel_groups, channels_counted, listen_report_view,
-    listen_result, memory_count_mode, note_mod, note_origin, reach_view, tidy_key_ok, tidy_view, usd,
+    COUNT_MODES, LISTEN_REPORT_DAYS, channel_depth, channel_groups, channels_counted, digits_ok, listen_report_view,
+    listen_result, memory_count_mode, note_mod, note_origin, optout_member, optout_names_ok, optout_view, reach_view,
+    tidy_key_ok, tidy_view, usd,
 )
 
 logger = logging.getLogger("kurisu-web")
@@ -147,6 +148,7 @@ templates.env.filters["listen_result"] = listen_result
 templates.env.filters["memory_count_mode"] = memory_count_mode
 templates.env.filters["channels_counted"] = channels_counted
 templates.env.filters["reach_view"] = reach_view
+templates.env.filters["optout_view"] = optout_view
 
 _ERROR_TEXT = {
     403: ("You don't have access to this server",
@@ -875,6 +877,32 @@ async def data_listen_channel_set(request: Request, gid: str, cid: str):
         return status, payload
 
     return await _memory_write(request, gid, f"channel={cid}", set_channel)
+
+
+@app.put("/guild/{gid}/data/memory/optout/{uid}/names")
+async def data_optout_names_set(request: Request, gid: str, uid: str):
+    # A user id, ASCII digits only; anything else never leaves this app (404,
+    # after the access check).
+    if not digits_ok(uid):
+        redirect = _require_access(request, gid)
+        if redirect:
+            return redirect
+        raise HTTPException(status_code=404, detail="not found")
+
+    async def set_names(api, user, body):
+        # Only `names` goes on, and only a list of strings; how many and how
+        # long is the bot's to refuse. The log line names the member's id,
+        # never the names.
+        names = body.get("names")
+        if not optout_names_ok(names):
+            return 400, {"error": "invalid names"}
+        status, payload = await api.optout_names_set(gid, user, uid, names)
+        if status == 200 and isinstance(payload, dict):
+            # The row as the page draws it, worded in one place (app.notes).
+            payload = {**payload, "view": optout_member(payload)}
+        return status, payload
+
+    return await _memory_write(request, gid, f"optout names member={uid}", set_names)
 
 
 @app.post("/guild/{gid}/data/memory/listen")

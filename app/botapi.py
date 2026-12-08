@@ -146,6 +146,16 @@ class BotAPIClient:
             json={"requested_by": requested_by, "excluded": excluded},
         )
 
+    async def optout_names_set(self, gid: str, requested_by: str, uid: str, names: list) -> tuple[int, dict]:
+        """Replace the moderators' list of names for an opted-out member. The
+        bot checks count and length (400 `invalid names`), answers 404
+        `unknown member` for one who isn't opted out, and otherwise with the
+        member's updated entry."""
+        return await self._manager_send(
+            "PUT", f"/api/guilds/{gid}/memory/optout/{uid}/names",
+            json={"requested_by": requested_by, "names": names},
+        )
+
     async def listen_start(self, gid: str, requested_by: str) -> tuple[int, dict]:
         """Start a listening run now. The bot answers 202 and runs it in the
         background (up to a few minutes); a 409 carries why not (`disabled`,

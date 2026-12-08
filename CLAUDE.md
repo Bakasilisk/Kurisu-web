@@ -251,13 +251,44 @@ Apply and Dismiss get canned success. The default page has one card of each kind
 rule duplicate, a rule `left`, and a review's merge, reword and delete), and the
 moderator badge on two mod notes, one of hers a mod approved later (#17, edge) and one
 she replaced since (#19, "Earlier edited by", no edge). `memory_empty` (also
-the older-bot case: no channel list, no "Listen now", no report, no "Tidy up"), `memory_listening_off`
-(the dimmed channel list, not counted yet, a disabled "Listen now", a quiet automatic run,
+the older-bot case: no channel list, no "Listen now", no report, no "Tidy up", no "Opted out"), `memory_listening_off`
+(the dimmed channel list, not counted yet, a disabled "Listen now", a quiet automatic run, an empty "Opted out",
 an empty report, a never-reviewed "Tidy up" with nothing found, and the `reach` warning) and `usage_outdated` are the variants worth a look
-besides the defaults. The memory pages are shot taller (4400px wide, 7600px mobile)
+besides the defaults. The memory pages are shot taller (6000px wide, 9800px mobile)
 than the rest, since "Tidy up" sits below the channel list and the report. The note filter skips the channel groups
 (`.note-group:not(.channel-group)`); channel rows are `.channel-item`, not
 `.note-item`, so the note handlers never see them.
+
+**Opted out** (below the channel list) lists the members who opted out with
+`/mynotes optout`, from the memory answer's `optout` (a list; the section is
+left out when the key is missing or not a list, and an empty list says nobody
+opted out). Each row names the member (a member who left, `name` null, is
+"Left the server" with their ID, a caption saying the bot ignores them until
+they return), their names in labelled lines (shown now, entered by the member,
+seen earlier, added by moderators; empty groups are left out) and a field with
+the moderators' names, comma separated, with Save. The wording is in
+`app/notes.py` (`optout_view` is the filter, `optout_member` words one row):
+the section's caption says what opting out does, that some names were entered
+by the members themselves and that the names are sent to Claude to check
+notes against. `memory.js` splits and trims the field and sends
+`PUT …/memory/optout/{uid}/names` through `_memory_write`; the route runs the
+access check first, then answers 404 without asking the bot for a `uid` that
+isn't ASCII digits (`digits_ok`, not `isdigit`), and 400 `invalid names`
+without asking the bot for a body whose `names` isn't a list of strings.
+Count and length (10, 3 to 32 characters) are the bot's to refuse: its 400
+`invalid names` and 404 `unknown member` pass through and are worded in
+`memory.js`. Only `names` is forwarded, and the bot's answer (the member's
+entry) gets `view` added, the row as `optout_member` words it, from which
+`memory.js` redraws the groups and sets the field to the bot's `mod` (it
+cleans and deduplicates) with `textContent`/`value` only. The log line has the
+member's ID, never a name. The rows are `.optout-item`, not `.note-item`, and
+a typed but unsaved field counts as unsaved work for the Tidy up reload.
+The preview's default page has three opted-out members (names in every
+group; one who left; one with none), and a save there answers the way the bot
+would: the other groups kept, the moderators' group from what was typed, a
+400 past 10 names or outside 3 to 32 characters. "Left the server" follows
+the bot's `present`, which is also false for everyone right after a bot
+restart until its member list has loaded (the bot checks them all then).
 
 The usage page's period select reloads the page (`?period=`), because the
 tiles and table are server-rendered for the same period; its chart is still

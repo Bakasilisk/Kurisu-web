@@ -43,8 +43,12 @@ enforces itself (see `../Kurisu/API.md`):
   suggestion is applied or dismissed one by one, nothing happens by itself; above the
   note list it says when the notes no longer all fit into a conversation (she then leaves
   the oldest out, nothing is deleted), and a badge names the moderator who last entered,
-  edited or approved a note
+  edited or approved a note, and an "Opted out" section lists the members who opted out
+  with `/mynotes optout` and the names new notes are checked against (their own, ones seen
+  earlier, ones moderators add; the names go to Claude for that check), with a field to edit
+  the moderators' names
   (`PUT /guild/{id}/data/memory`, `PUT /guild/{id}/data/memory/channels/{cid}`,
+  `PUT /guild/{id}/data/memory/optout/{uid}/names` (`names`: a list of strings),
   `POST /guild/{id}/data/memory/listen` and `POST /guild/{id}/data/memory/tidy`, each polled
   through its `GET`, `POST /guild/{id}/data/memory/tidy/{key}` (`action`: `apply` or `dismiss`),
   `POST`/`DELETE /guild/{id}/data/memory/notes`,

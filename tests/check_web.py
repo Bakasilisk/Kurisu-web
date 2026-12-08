@@ -57,6 +57,12 @@ class FakeBot:
     async def listen_channel_set(self, gid, uid, cid, excluded):
         calls.append(("channel", gid, uid, cid, excluded)); self._gate()
         return 200, {"id": cid, "name": "lab", "category": None, "excluded": excluded, "eligible": True, "heard": 12, "read_limit": 200}
+    # opted out: the moderators' names for a member (the bot cleans and answers the entry)
+    optout_done = None
+    async def optout_names_set(self, gid, uid, member, names):
+        calls.append(("optout", gid, uid, member, names)); self._gate()
+        if self.optout_done: return self.optout_done
+        return 200, {"id": member, "name": "<b>Rin</b>", "present": True, "shown": ["<b>Rin</b>"], "self": [], "mod": names, "seen": []}
     # tidy up: the GET can fail on its own (an older bot)
     tidy_mode = "ok"
     tidy_state = {"state": "idle", "available": True, "model": "claude-fable-5-2", "effort": "medium", "reviewed_at": None,
@@ -80,7 +86,8 @@ writes = [("PUT", "/guild/500/data/memory", {"enabled": False}), ("POST", "/guil
           ("PATCH", "/guild/500/data/memory/notes/5", {"text": "t"}), ("DELETE", "/guild/500/data/memory/notes/5", None),
           ("DELETE", "/guild/500/data/memory/notes?about=7", None), ("DELETE", "/guild/500/data/memory/notes?all=confirm", None),
           ("PUT", "/guild/500/data/memory/channels/80", {"excluded": True}), ("POST", "/guild/500/data/memory/listen", None),
-          ("POST", "/guild/500/data/memory/tidy", None), ("POST", "/guild/500/data/memory/tidy/0123456789abcdef", {"action": "apply"})]
+          ("POST", "/guild/500/data/memory/tidy", None), ("POST", "/guild/500/data/memory/tidy/0123456789abcdef", {"action": "apply"}),
+          ("PUT", "/guild/500/data/memory/optout/7/names", {"names": ["Okarin"]})]
 reads = ["/guild/500/memory", "/guild/500/usage", "/guild/500/data/usage", "/guild/500/data/memory/listen", "/guild/500/data/memory/listen/report",
          "/guild/500/data/memory/tidy"]
 
@@ -333,6 +340,72 @@ with TestClient(main.app, base_url="https://testserver", follow_redirects=False)
         ok(req("POST", f"/guild/500/data/memory/tidy/{key}", ADMIN, F, {"action": "apply"}).status_code in (400, 404, 405, 307), f"tidy key '{key}' refused")
     ok(calls == [] and req("POST", "/guild/600/data/memory/tidy/abc", ADMIN, F, {"action": "apply"}).status_code == 403 and req("POST", "/guild/500/data/memory/tidy/abc", None, F).status_code in (302, 307), "bad tidy keys never reach the bot; access is still checked first")
     FakeBot.tidy_state = {**FakeBot.tidy_state, "outcome": None, "reviewed_at": None, "reviewed_notes": None}
+    # --- opted out: the section, its states, the route
+    from urllib.parse import quote
+    from app import notes as N
+    H = "<img src=x onerror=alert(1)>"
+    FakeBot.extra = {}
+    t = req("GET", "/guild/500/memory", ADMIN).text
+    ok('id="optout"' not in t and "Opted out" not in t and "optout-item" not in t, "optout: an older bot without the key: no section")
+    for odd in (None, "x", {"a": 1}, 5):
+        FakeBot.extra = {"optout": odd}; r = req("GET", "/guild/500/memory", ADMIN)
+        ok(r.status_code == 200 and 'id="optout"' not in r.text and 'id="note-add"' in r.text, f"optout: {odd!r} is not a list: no section, page fine")
+    FakeBot.extra = {"optout": []}
+    r = req("GET", "/guild/500/memory", ADMIN); t = r.text
+    ok(r.status_code == 200 and 'id="optout"' in t and "<h2>Opted out</h2>" in t and "Nobody has opted out." in t and "optout-item" not in t and "<form class=\"note-form-row optout-form" not in t, "optout: empty list: one line saying nobody opted out")
+    ok(t.index("Opted out") < t.index('id="note-add"') and "/mynotes optout" in t.split('id="optout"')[1].split("</p>")[0] and "no note about someone else or the server names them" in t and "Some of these names were entered by the members themselves" in t and "sent to Claude to check notes against" in t, "optout: the caption says what it does, that members entered names, that they go to Claude")
+    FakeBot.extra = {"optout": [
+        {"id": "7", "name": H, "present": True, "shown": [H, "rin_account"], "self": ["<b>Okarin</b>"], "mod": ["Hououin <i>K</i>", "Daru"], "seen": ["Old " + H]},
+        {"id": "8", "name": None, "present": False, "shown": [], "self": [], "mod": [], "seen": ["Mayushii"]},
+        {"id": "9", "name": "Moeka", "present": False, "shown": ["Moeka"], "self": [], "mod": [], "seen": []},
+        {"id": "10", "name": "Nobody", "present": True, "shown": [], "self": [], "mod": [], "seen": []},
+        {"id": "x1", "name": "Bad id", "present": True}, "junk", None, {"id": True, "name": "Bool"}]}
+    r = req("GET", "/guild/500/memory", ADMIN); t = r.text
+    rows = {x.split('"', 1)[0]: x.split("</li>")[0] for x in t.split('class="optout-item" data-member="')[1:]}
+    ok(r.status_code == 200 and list(rows) == ["7", "8", "9", "10"] and "Bad id" not in t and "Bool" not in t, f"optout: a row per usable member, in the bot's order {list(rows)}")
+    ok(H not in t and "<b>Okarin</b>" not in t and "<i>K</i>" not in t and "&lt;img src=x onerror=alert(1)&gt;" in rows["7"] and "&lt;b&gt;Okarin&lt;/b&gt;" in rows["7"] and "Hououin &lt;i&gt;K&lt;/i&gt;, Daru" in rows["7"], "optout: names escaped in every group and in the field")
+    order = [rows["7"].index(f'data-group="{g}"') for g in ("shown", "self", "seen", "mod")]
+    ok(order == sorted(order) and ">Shown now<" in rows["7"] and ">Entered by the member<" in rows["7"] and ">Seen earlier<" in rows["7"] and ">Added by moderators<" in rows["7"] and 'value="Hououin &lt;i&gt;K&lt;/i&gt;, Daru"' in rows["7"], "optout: groups in the order shown, own, seen, moderators, each labelled")
+    ok(">Left the server<" not in rows["7"] and "optout-status" not in rows["7"], "optout: a member who is here has no status")
+    ok(">Left the server</span>" in rows["8"] and "ID 8. Not on the server, so not checked until they return." in rows["8"] and "Mayushii" in rows["8"] and 'data-group="shown"' not in rows["8"] and 'value=""' in rows["8"], "optout: a member who left without a name: 'Left the server' and the id; empty groups left out; field still there")
+    ok(">Moeka<" in rows["9"] and "Left the server. Not on the server, so not checked until they return." in rows["9"], "optout: a member who left with a known name")
+    ok("No names recorded." in rows["10"] and "data-group" not in rows["10"] and 'class="note-form-row optout-form"' in rows["10"], "optout: a member with no names: a line saying so, the field still there")
+    ok(t.index('id="optout"') < t.index('id="note-add"') and "Nobody has opted out." not in t, "optout: above the add form, no empty line while there are members")
+    # the PUT: only `names` forwarded, the session's user, the id from the URL
+    calls.clear()
+    r = req("PUT", "/guild/500/data/memory/optout/7/names", ADMIN, F, {"names": ["Okarin", H], "requested_by": "1", "id": "99", "mod": ["x"]}); d = r.json()
+    ok(r.status_code == 200 and calls == [("optout", "500", "42", "7", ["Okarin", H])], f"optout PUT: only names forwarded, user from the session {calls}")
+    ok(d["mod"] == ["Okarin", H] and d["view"]["id"] == "7" and d["view"]["mod_value"] == "Okarin, " + H and d["view"]["title"] == "<b>Rin</b>" and [g["key"] for g in d["view"]["groups"]] == ["shown", "mod"] and d["view"]["groups"][1] == {"key": "mod", "label": "Added by moderators", "names": ["Okarin", H]}, f"optout PUT: the answer carries the worded row, names raw for textContent {d['view']}")
+    calls.clear()
+    r = req("PUT", "/guild/500/data/memory/optout/7/names", ADMIN, F, {"names": []}); ok(r.status_code == 200 and calls == [("optout", "500", "42", "7", [])] and r.json()["view"]["mod_value"] == "", "optout PUT: an empty list clears the moderators' names")
+    calls.clear()
+    for bad in ({}, {"names": None}, {"names": "Okarin"}, {"names": {"a": "b"}}, {"names": ["Okarin", 5]}, {"names": [["x"]]}, {"names": 5}, {"names": ["ok", None]}):
+        r = req("PUT", "/guild/500/data/memory/optout/7/names", ADMIN, F, bad)
+        ok(r.status_code == 400 and r.json() == {"error": "invalid names"}, f"optout PUT: {bad} is not a list of strings: 400 here")
+    r = req("PUT", "/guild/500/data/memory/optout/7/names", ADMIN, F, None); ok(calls == [] and r.status_code == 400 and r.json() == {"error": "invalid names"}, "optout PUT: no body at all: 400, never forwarded")
+    # count and length are the bot's to refuse, and its answers go through
+    over = ["abc"] * 11
+    r = req("PUT", "/guild/500/data/memory/optout/7/names", ADMIN, F, {"names": over}); ok(r.status_code == 200 and calls == [("optout", "500", "42", "7", over)], "optout PUT: too many or too long names are the bot's to judge")
+    for answer in ((400, {"error": "invalid names"}), (404, {"error": "unknown member"}), (404, {"error": "unknown guild"})):
+        FakeBot.optout_done = answer; r = req("PUT", "/guild/500/data/memory/optout/7/names", ADMIN, F, {"names": ["Okarin"]}); ok((r.status_code, r.json()) == answer, f"optout PUT: {answer} passed through unchanged")
+    FakeBot.optout_done = None
+    # a bad id never reaches the bot; access is still checked first
+    calls.clear()
+    for member in ("abc", "7x", "-1", "7.0", "%2e%2e", quote("\u0663"), quote("\u00b2"), "1" * 26):
+        r = req("PUT", f"/guild/500/data/memory/optout/{member}/names", ADMIN, F, {"names": ["Okarin"]})
+        ok(r.status_code == 404, f"optout PUT: user id {member!r} refused with 404, got {r.status_code}")
+    ok(calls == [], f"optout PUT: bad ids never reached the bot {calls}")
+    ok(req("PUT", "/guild/600/data/memory/optout/abc/names", ADMIN, F, {"names": []}).status_code == 403 and req("PUT", "/guild/500/data/memory/optout/abc/names", MEMBER, F, {"names": []}).status_code == 403
+       and req("PUT", "/guild/500/data/memory/optout/abc/names", None, F, {"names": []}).status_code in (302, 307) and calls == [], "optout PUT: a bad id from someone without access is a 403 or login, not a 404")
+    r = req("PUT", "/guild/500/data/memory/optout/abc/names", ADMIN, None, {"names": []}); ok(r.status_code == 404 and calls == [], "optout PUT: bad id, no header: 404 before anything else is asked of the bot")
+    FakeBot.extra = {}
+    # the wording helpers
+    ok(N.optout_view(None) is None and N.optout_view("x") is None and N.optout_view({}) is None and N.optout_view([])["empty"] == "Nobody has opted out." and N.optout_view([])["members"] == [] and N.optout_view([{"id": "7", "name": "Rin"}])["empty"] == "", "optout view: no list: none; empty list: the empty line")
+    m = N.optout_member({"id": 7, "name": "Rin", "shown": ["Rin", "", 5, None, "  "], "self": "Okarin", "mod": ["Daru", "Itaru"], "seen": None})
+    ok(m["id"] == "7" and m["title"] == "Rin" and m["status"] == "" and m["present"] is True and [g["key"] for g in m["groups"]] == ["shown", "mod"] and m["groups"][0]["names"] == ["Rin"] and m["mod_value"] == "Daru, Itaru", f"optout member: odd lists keep only usable strings, ints as ids {m}")
+    ok(N.optout_member({"id": "5", "name": None, "present": True})["title"] == "Unknown member" and N.optout_member({"id": "5", "name": "  ", "present": False})["title"] == "Left the server" and N.optout_member({"id": "5", "name": 5})["title"] == "Unknown member", "optout member: no name: unknown if here, 'Left the server' if gone")
+    ok(all(N.optout_member(x) is None for x in (None, "x", [], {}, {"id": None}, {"id": ""}, {"id": "7x"}, {"id": "\u0663"}, {"id": True}, {"id": 1.5})), "optout member: no usable id: no row")
+    ok(N.digits_ok("0123") and not N.digits_ok("") and not N.digits_ok("\u0663") and not N.digits_ok("\u00b2") and not N.digits_ok(5) and not N.digits_ok("1\n") and N.optout_names_ok([]) and N.optout_names_ok(["a"]) and not N.optout_names_ok(["a", 1]) and not N.optout_names_ok("a") and not N.optout_names_ok(None), "optout: digits and names shape")
     # bot says no / is old / chat off
     bot.mode = "forbidden"
     ok(req("GET", "/guild/500/memory", ADMIN).status_code == 403 and req("GET", "/guild/500/usage", ADMIN).status_code == 403, "bot 403 -> 403 page")
@@ -343,6 +416,7 @@ with TestClient(main.app, base_url="https://testserver", follow_redirects=False)
     r = req("PUT", "/guild/500/data/memory", ADMIN, F, {"enabled": True}); ok(r.status_code == 503 and r.json() == {"error": "outdated"}, "outdated write 503")
     ok(req("POST", "/guild/500/data/memory/listen", ADMIN, F).status_code == 503 and req("PUT", "/guild/500/data/memory/channels/80", ADMIN, F, {"excluded": True}).status_code == 503, "outdated listening writes 503")
     ok(req("POST", "/guild/500/data/memory/tidy", ADMIN, F).json() == {"error": "outdated"} and req("POST", "/guild/500/data/memory/tidy/0123456789abcdef", ADMIN, F, {"action": "apply"}).status_code == 503, "outdated tidy writes 503")
+    ok(req("PUT", "/guild/500/data/memory/optout/7/names", ADMIN, F, {"names": ["Okarin"]}).json() == {"error": "outdated"}, "outdated optout write 503")
     bot.mode = "unavailable"
     r = req("GET", "/guild/500/memory", ADMIN); ok(r.status_code == 200 and "isn't running" in r.text, "chat off")
     bot.mode = "boom"

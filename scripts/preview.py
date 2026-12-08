@@ -40,7 +40,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 from app.notes import (  # noqa: E402  (needs no .env, unlike app.main)
     LISTEN_REPORT_DAYS, channel_depth, channel_groups, channels_counted, listen_report_view, listen_result,
-    memory_count_mode, note_mod, note_origin, reach_view, tidy_view, usd,
+    OPTOUT_GROUPS, memory_count_mode, note_mod, note_origin, optout_member, optout_view, reach_view, tidy_view, usd,
 )
 TEMPLATES = os.path.join(REPO, "app", "templates")
 STATIC = os.path.join(REPO, "app", "static")
@@ -285,9 +285,19 @@ def memory(empty: bool = False) -> tuple[Ctx, list]:
         chan(13, None, None, excluded=True, eligible=False),
         chan(14, "divergence-meter-gossip", "Expeditions", excluded=True, eligible=False),
     ]
+    # Opted out (fictional): names in every group; one who left; one with no
+    # names at all.
+    optout = [
+        c(id="900000000000000001", name="Okabe Rintarou", present=True,
+          shown=["Okabe Rintarou", "okabe_rintarou", "Hououin Kyouma"], self=["Okarin", "Mad Scientist"],
+          mod=["Kyouma", "Okabe Rin"], seen=["Rintarou", "Okabe (Lab Member 001)"]),
+        c(id="900000000000000005", name=None, present=False, shown=[], self=[], mod=[], seen=["Suzuha", "Barrel Titor"]),
+        c(id="900000000000000009", name="Feyris NyanNyan", present=True, shown=["Feyris NyanNyan"],
+          self=[], mod=[], seen=[]),
+    ]
     # heard: usable lines in the 6 hours before channels_counted_at.
     return c(enabled=True, listening=True, note_limit=200, notes=notes, channels=channels,
-             channels_counted_at="2026-10-09T18:40:00+00:00"), groups
+             channels_counted_at="2026-10-09T18:40:00+00:00", optout=optout), groups
 
 
 def tidy(reviewed: bool = True) -> dict:
@@ -503,7 +513,7 @@ def pages() -> dict[str, dict]:
         # Not counted since the bot loaded, and an empty report. The warning
         # above the note list: the busiest member's notes no longer all fit.
         "memory_listening_off.html": ("memory.html", shell(
-            nav_active="memory", state="ok", memory=Ctx(mem, listening=False, channels_counted_at=None,
+            nav_active="memory", state="ok", memory=Ctx(mem, listening=False, channels_counted_at=None, optout=[],
                                                         reach=c(ceiling=6000, server=3600, largest=6420,
                                                                 all=9800, notes=len(mem.notes), review_reads=7)),
             groups=mem_groups,
@@ -637,6 +647,7 @@ FETCH_STUB = r"""
   const editOrigins = __EDIT_ORIGINS__;
   const editMark = __EDIT_MARK__;
   const listenDone = __LISTEN_DONE__;
+  const optoutLabels = __OPTOUT_LABELS__;
   // The listening report, worded by app.notes.listen_report_view per period.
   const listenReports = __LISTEN_REPORTS__;
   window.fetch = (url, init) => {
@@ -665,6 +676,27 @@ FETCH_STUB = r"""
       const body = sent.action === "apply" ? {ok: true, action: "apply", deleted: [], note: null}
                                            : {ok: true, action: "dismiss"};
       return Promise.resolve({ok: true, status: 200, redirected: false,
+                              headers: jsonHeaders, json: () => Promise.resolve(body)});
+    }
+    if (method === "PUT" && String(url).includes("/memory/optout/")) {
+      // A save of the moderators' names: like the bot, 400 outside its limits,
+      // otherwise the member's row with the list as sent (the wording is
+      // app.notes': the row's other groups are kept, `mod` is redrawn).
+      const uid = String(url).split("/optout/")[1].split("/")[0];
+      const names = (JSON.parse(init.body).names || []).filter((n, i, all) => all.indexOf(n) === i);
+      const bad = names.length > 10 || names.some((n) => n.length < 3 || n.length > 32);
+      const item = document.querySelector(`[data-member="${uid}"]`);
+      const view = bad ? null : {
+        id: uid, no_names: item.dataset.none,
+        groups: Array.from(item.querySelectorAll(".optout-group"))
+          .filter((g) => g.dataset.group !== "mod")
+          .map((g) => ({key: g.dataset.group, label: g.querySelector(".optout-label").textContent,
+                        names: g.querySelector(".optout-values").textContent.split(", ")}))
+          .concat(names.length ? [{key: "mod", label: optoutLabels.mod, names}] : []),
+        mod_value: names.join(", ")
+      };
+      const body = bad ? {error: "invalid names"} : {id: uid, view};
+      return Promise.resolve({ok: !bad, status: bad ? 400 : 200, redirected: false,
                               headers: jsonHeaders, json: () => Promise.resolve(body)});
     }
     if (String(url).includes("/memory/listen/report")) {
@@ -750,6 +782,7 @@ def render(env: Environment) -> list[str]:
     # The poll's answer after a "Listen now", captioned the way the route does.
     done = {"state": "idle", "last": LISTEN_DONE, "retry_after": 900, "text": listen_result(LISTEN_DONE)}
     stub = stub.replace("__LISTEN_DONE__", json.dumps(done))
+    stub = stub.replace("__OPTOUT_LABELS__", json.dumps(dict(OPTOUT_GROUPS)))
     reports = {str(d): listen_report_view(listen_report(d)) for d in LISTEN_REPORT_DAYS}
     stub = stub.replace("__LISTEN_REPORTS__", json.dumps(reports))
 
@@ -827,7 +860,7 @@ def screenshot(chrome: str) -> None:
                 # The memory pages run long: "Tidy up" sits below the channel
                 # list and the report, far past the usual window.
                 if page.startswith("memory"):
-                    height = 4400 if label == "wide" else 7600
+                    height = 6000 if label == "wide" else 9800
                 out = os.path.join(SHOTS, f"{page}-{theme}-{label}.png")
                 subprocess.run([
                     chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars",
@@ -868,6 +901,7 @@ def main() -> int:
     env.filters["memory_count_mode"] = memory_count_mode
     env.filters["channels_counted"] = channels_counted
     env.filters["reach_view"] = reach_view
+    env.filters["optout_view"] = optout_view
     written = render(env)
     write_index(written)
     print(f"rendered {len(written)} files to {os.path.relpath(OUT, REPO)}/")

@@ -110,6 +110,23 @@
 </article>
 <p class="note">The memory page's "Tidy up" section shows one card per suggestion, on the same surface as <code>.note-form</code>: <code>--surface-1</code>, a 1px <code>--border</code>, <code>--radius-lg</code> and <code>--shadow-1</code>. A badge names the kind (<code>.badge-neutral</code> for Merge and Reword, <code>.badge-critical</code> for Delete) next to who the notes are about. The notes it acts on sit in a <code>.note-list</code> made compact by <code>.tidy-notes</code>: <code>--radius-md</code>, no shadow, <code>--space-2</code> / <code>--space-3</code> rows. What they become is <code>.tidy-result-new</code>, a 3px <code>--brand</code> edge over <code>--brand-softer</code> with its label in <code>--accent</code>; the note that stays for a duplicate takes the same row with a plain <code>--border</code> edge and no fill. Under 640px the label moves above the text. Apply is <code>.button-danger</code> only when the suggestion is a delete, and it asks again in place whenever applying deletes a note.</p>
 
+<div class="demo-head">Opted-out member</div>
+<ul class="note-list" style="margin-top:0">
+  <li class="optout-item">
+    <div class="optout-head"><span class="optout-title">Okabe Rintarou</span></div>
+    <div class="optout-groups">
+      <p class="optout-group"><span class="optout-label">Shown now</span><span class="optout-values">Okabe Rintarou, okabe_r</span></p>
+      <p class="optout-group"><span class="optout-label">Entered by the member</span><span class="optout-values">Okarin</span></p>
+      <p class="optout-group"><span class="optout-label">Added by moderators</span><span class="optout-values">Hououin Kyouma</span></p>
+    </div>
+    <form class="note-form-row optout-form">
+      <label class="field-label"><span>Edit moderator names</span><input type="text" class="field" value="Hououin Kyouma"></label>
+      <button type="submit" class="button button-quiet button-sm">Save</button>
+    </form>
+  </li>
+</ul>
+<p class="note">The memory page's "Opted out" section lists one <code>.optout-item</code> per member in a <code>.note-list</code>: the name in <code>.optout-title</code> (650 weight, with a <code>.caption</code> beside it when the member has left), then the names they are known by in <code>.optout-group</code> lines, a <code>.optout-label</code> in <code>--text-muted</code> (11rem wide, above the names under 640px) and the names beside it. Under the lines, a <code>.note-form-row</code> holds the <code>.field</code> for the names moderators add and a quiet small Save; its result shows in the row, under the form, as a <code>.form-message</code>.</p>
+
 <div class="demo-head">Progress</div>
 <div class="panel">
   <h2>Level 79</h2>
